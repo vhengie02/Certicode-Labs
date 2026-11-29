@@ -10,7 +10,6 @@ use App\Models\Module;
 use App\Models\SchoolClass;
 use App\Models\User;
 use App\Services\LabTeams;
-use App\Services\SandboxExecutionService;
 use Illuminate\Database\Seeder;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
@@ -318,20 +317,38 @@ class JavaOopClassSeeder extends Seeder
     }
 
     /**
-     * The worked answer as the one source the sandbox runs: every solution file joined into
-     * Main.java, the same way a student's files are joined.
+     * The worked answer as one compilable source: every solution file joined into
+     * Main.java, the same way a student's files used to be joined for a run.
      *
      * @param  list<array{name: string, starter: string, solution: string, readonly: bool}>  $files
      */
     public static function referenceSolution(array $files): string
     {
-        $solution = array_map(fn (array $file, int $index) => [
-            'name' => $file['name'],
-            'content' => $file['solution'],
-            'is_primary' => $index === 0,
-        ], $files, array_keys($files));
+        $javaFiles = array_values(array_filter($files, fn (array $file) => preg_match('/\.java$/i', $file['name']) === 1));
 
-        return app(SandboxExecutionService::class)->combineSourceFiles($solution, 'java')['source'];
+        if (count($javaFiles) < 2 || $javaFiles[0] !== ($files[0] ?? null)) {
+            return (string) ($files[0]['solution'] ?? '');
+        }
+
+        $imports = [];
+        $bodies = [];
+        foreach ($javaFiles as $index => $file) {
+            $source = preg_replace('/^\s*package\s+[\w.]+\s*;[ \t]*\R?/m', '', $file['solution']);
+            $source = preg_replace_callback('/^\s*import\s+(?:static\s+)?[\w.]+(?:\.\*)?\s*;[ \t]*\R?/m', function ($match) use (&$imports) {
+                $imports[trim($match[0])] = true;
+
+                return '';
+            }, $source);
+
+            // Only the first file's top-level type may stay public in a single Main.java.
+            if ($index > 0) {
+                $source = preg_replace('/^public\s+((?:final\s+|abstract\s+|sealed\s+|non-sealed\s+)*(?:class|interface|enum|record)\s)/m', '$1', $source);
+            }
+
+            $bodies[] = trim($source);
+        }
+
+        return ltrim(implode("\n", array_keys($imports))."\n\n".implode("\n\n", $bodies)."\n");
     }
 
     /** One file of a lab: the starter the student gets and the finished version. */
