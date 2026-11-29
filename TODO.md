@@ -545,11 +545,29 @@ A multi-agent audit found 93 issues (5 critical, 17 high). All criticals and hig
   - A web form with an old token is still refused but goes back to a fresh copy with a message and the typed input (never passwords). Sign-out with no session left lands signed out; sign-out from an old tab while signed in asks again. JSON requests keep 419.
   - `layouts/auth.blade.php` lets each form post once until the page is shown again.
   - Tests: [`StaleCsrfTokenTest.php`](file:///C:/Users/vheng/PROJECTS/Certicode%20Labs/tests/Feature/StaleCsrfTokenTest.php).
-- [ ] **Extension creates a folder per lab**:
-  - The extension creates a folder for each lab first, then the lab's files inside it, instead of writing files straight into the workspace.
+- [x] **Extension creates a folder per lab ([`labFolder.ts`](file:///C:/Users/vheng/PROJECTS/Certicode%20Labs/certicode-labs-extension/src/labFolder.ts))**:
+  - Extension 1.11.0 creates a folder for each lab, named from the lab title and ending in `-lab<id>` (e.g. `java-oop-basics-lab12`), and writes the starter files inside it instead of the workspace root. A resume finds the folder again by the id, so a renamed lab keeps its work.
+  - The missing-file check, line counts, paste check, Check Progress, Submit, read-only files and shared typing all look in the lab folder. A lab started on an older build keeps its files at the workspace root until it ends.
+  - Tests: [`labFolder.test.ts`](file:///C:/Users/vheng/PROJECTS/Certicode%20Labs/certicode-labs-extension/src/test/labFolder.test.ts).
 - [ ] **Class gradebook with Excel export**:
   - A class list where the instructor sees each student's grade on every lab in the class.
   - Export the gradebook as an Excel file for grading.
+- [ ] **Three warnings, then an anomaly action the instructor picks**:
+  - When the system detects an anomaly, the student gets a warning. After three warnings, the lab's anomaly mode decides what happens next.
+  - **Automatic mode**: the system stops the student's coding session and submits it.
+  - **Manual mode**: the instructor gets an alert and chooses, for that student, to stop the coding session or deduct points.
+  - The instructor sets the mode. Decide whether it is set per lab or per class, which anomaly types count toward the three warnings, and how a point deduction shows next to the AI grade and instructor override (Feature 10).
+  - Note: students are not shown paste flags today (Feature 4, "Student Blindness Enforcement") and mid-session camera checks are silent (Feature 8). Warnings change both rules, so update those specs too.
+- [ ] **Face enrollment at sign-up**:
+  - A new student account must scan the student's face: turn the head side to side, then face the front, then blink. The scan records the student's facial structure so no one else can take the student's place in a lab.
+  - Camera checks in labs then compare the face on camera with the enrolled face, not only count faces. Feature 8 loads no face-recognition models today, so this needs a recognition model and a stored face descriptor per student.
+  - Update the Terms and Conditions, the privacy notice and the sign-up consent: what is stored (biometric data), why, how long it is kept, and how a student can delete it.
+- [ ] **Paste detector recorded nothing in a manual test**:
+  - The user pasted code in a lab and no paste flag was recorded, including a paste with Windows clipboard history (Win + V).
+  - Extension 1.11.4 (PR #37, merged 2026-11-29) fixed pastes into a file with no unsaved changes. Check which extension version the test used, then test again with 1.11.4: Ctrl + V, Win + V, right-click Paste, into a saved file and into an unsaved file. Confirm each paste shows on the instructor's monitoring page.
+- [ ] **Certificate needs every lab**:
+  - In competency-based certification, a student who missed any lab in the class gets no certificate, even with a passing average.
+  - Change the course completion evaluation (Feature 7B) and update its Passing Rule. Decide what counts as missing a lab (no attempt, or no submitted attempt) and whether a lab the instructor reopened for the student still counts.
 
 ---
 
