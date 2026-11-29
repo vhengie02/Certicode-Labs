@@ -1,5 +1,12 @@
 # Changelog
 
+## 2026-11-29
+
+- New demo class: "Object-Oriented Programming in Java" (JAVA201), seeded by `JavaOopClassSeeder`. It uses every part of the platform: seven modules with lessons and twelve lesson sections, and seven multi-file Java labs on classes and objects, encapsulation and static members, inheritance, interfaces and abstract classes, exceptions, generics and collections, and a capstone library management system. Between them the labs use every lab setting: open labs with due dates, a three-attempt lab, an unlimited-attempt lab, a live lab, read-only starter files, and group labs whose teams the instructor sets ("Team Polymorph"), the students pick, or the platform draws at random. Each lab has a task checklist, a rubric, expected output and competencies (three new Java competencies, plus `COMP-JAVA-OOP`). Two roster emails at the reserved `certicode.test` domain wait to sign up.
+- Run it with `php artisan db:seed --class=JavaOopClassSeeder`. The class belongs to `instructor@example.com`, and the students come from `JAVA201_STUDENT_EMAILS` (comma-separated). On SQLite and in tests, missing accounts are created with the password "password", and three stand-in students are used when the variable is empty. On any other database the seeder creates no accounts: the instructor and every listed student must already exist, or it stops before writing anything. It sends no notifications. A rerun updates lessons and labs in place and keeps live lab state, due dates, the class end date and existing teams.
+- Tests compile every lab's worked answer with `javac` and compare its output with the lab's expected output (skipped when Java isn't installed). They also check that every untouched starter fails its checklist and every answer passes it.
+- The demo classes that were not about Java are gone: SEC301 (Cybersecurity Defense & Secure Coding), WEB401 (Full-Stack Web Architecture & Cloud APIs) and SYS205 (Linux Systems Programming & Shell Scripting). `ShowcaseAccountSeeder` no longer creates them or their competencies, `COMP-SEC-CRYPTO` and `COMP-SYS-POSIX`. The three classes were deleted from the live database together with their labs, attempts, team and two issued certificates. The two competencies are still there.
+
 ## 2026-11-28
 
 - On a group lab's monitoring page, "By team" now keeps each team's rows together. The rows used to be reordered in the browser by the Sort menu ("Needs attention first" by default), which scattered teams. Each team now has a heading with its leader, its number of attempts and who did not take part, in team name order ("Team 2" before "Team 10"), with attempts that have no team last. The Sort menu orders the rows inside each team. The separate team list above the roster shows only under "By student". Every roster row now draws its own divider, so the lines no longer go missing between reordered rows, and the light theme now colours them.
@@ -11,6 +18,11 @@
 - A dead connection to the shared-typing channel, after a Wi-Fi drop or a laptop waking from sleep, is now noticed within 10 seconds instead of up to 50. The connection sends a heartbeat every 5 seconds instead of every 25, and reconnects when one goes unanswered. Edits sent meanwhile are lost, and the reconnect brings them back. Supabase doesn't count heartbeats as Realtime messages, so the message quota is unchanged.
 - The pace of sending is unchanged: the first edit after a pause goes at once, and while a student keeps typing their edits go out at most once per `TEAM_SYNC_MIN_SEND_INTERVAL_MS` (default 400 ms). Lowering it makes typing show sooner but costs more Realtime messages.
 - Both shared-typing fixes, and the extension's Enter-to-send in the snippet box, are in VS Code extension 1.11.3. A teammate on an older build still shares typing with the rest of the team, but only gets the faster catch-up after updating. `min_version` stays at 1.11.1, so nobody is made to update.
+- A team that hasn't changed a line yet now shows 0% for every teammate, in the extension's team card and on the lab page. It used to split 100% evenly, so a team of two showed 50% each before anyone wrote code. Shares still count each teammate's added and modified lines out of the team's total once there are any. Teams that already show an even split correct themselves the next time the extension sends a teammate's line counts, such as when they open the lab or save a file.
+
+## 2026-11-25
+
+- The lab form is readable in light mode again. The starter file names, the tasks and their automatic checks kept a black box under dark text, because their background was forced for both modes. It is now forced only in dark mode.
 
 ## 2026-11-17
 
