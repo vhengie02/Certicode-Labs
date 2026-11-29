@@ -466,7 +466,7 @@ When creating a lab exercise, the instructor selects one of two availability mod
 
 A multi-agent audit found 93 issues (5 critical, 17 high). All criticals and highs are fixed, each with a regression test.
 
-- [x] **Critical fixes**: Google sign-in account takeover, student code running on the server without Judge0, grade forging through `/execute`, real credentials as config defaults, module attachments lost on Vercel's temporary disk.
+- [x] **Critical fixes**: Google sign-in account takeover, student code running on the server without a remote code runner, grade forging through `/execute`, real credentials as config defaults, module attachments lost on Vercel's temporary disk.
 - [x] **High fixes**: rate limits on sign-in, mail, codes and grading; lesson HTML sanitised; Gmail-link code capped and expiring; classes with certificates can't be deleted; extension state read from telemetry instead of the per-request cache; demo seeders blocked in production; Supabase signup trigger no longer takes the role from signup data.
 - [x] **Attachments in Supabase Storage**: uploads and downloads go straight between the browser and storage through 5-minute signed URLs, so files up to 20 MB work despite Vercel's 4.5 MB request limit.
 - [ ] **Follow-ups (owner)**:

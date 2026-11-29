@@ -13,7 +13,7 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\TestCase;
 
 /**
- * Student code is no longer run anywhere (Judge0 and the browser Run panel were removed).
+ * Student code is no longer run anywhere (the remote code runner and the browser Run panel were removed).
  * Grading never depended on it; these tests keep the run paths from coming back by accident.
  */
 class CodeExecutionRemovedTest extends TestCase
