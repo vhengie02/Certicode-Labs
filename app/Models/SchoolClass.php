@@ -202,16 +202,79 @@ class SchoolClass extends Model
     }
 
     /**
-     * Where a student stands for the certificate. A lab counts once an attempt reaches the
-     * class's lab pass score. A grade still waiting for the instructor doesn't count yet:
-     * it comes from pattern checks, which can't tell working code from code that only names
-     * the right things. Not cached, because a grade change must show at once.
+     * Every lab of the class in syllabus order: top-level modules by their order, each
+     * module's labs before its sections' labs. Each lab has its module set. Loads the module
+     * tree unless it is already loaded, so callers looping over students pay for it once.
      *
-     * @return array{passed: int, total: int, percent: int|float, under_review: int}
+     * @return \Illuminate\Support\Collection<int, Laboratory>
+     */
+    public function labsInSyllabusOrder(): \Illuminate\Support\Collection
+    {
+        $treeLoaded = $this->relationLoaded('modules') && $this->modules->every(
+            fn (Module $module) => $module->relationLoaded('laboratories') && $module->relationLoaded('children')
+        );
+        if (! $treeLoaded) {
+            $this->loadModuleTree();
+        }
+
+        $walk = function (Module $module) use (&$walk): array {
+            $labs = $module->laboratories->sortBy('id')->each(fn (Laboratory $lab) => $lab->setRelation('module', $module))->all();
+            foreach ($module->children as $child) {
+                $labs = array_merge($labs, $walk($child));
+            }
+
+            return $labs;
+        };
+
+        $labs = [];
+        foreach ($this->modules->whereNull('parent_id')->sortBy('order_index') as $module) {
+            $labs = array_merge($labs, $walk($module));
+        }
+
+        return collect($labs)->unique('id')->values();
+    }
+
+    /**
+     * The labs a student still has to submit before they can get the certificate, by title in
+     * syllabus order. Every lab needs a completed attempt, whatever its grade: a low grade
+     * counts against the share of labs passed instead. A timed-out attempt, or one the
+     * instructor reopened and the student hasn't submitted again, is not completed. A live lab
+     * the instructor never opened is skipped, since no student could take it.
+     *
+     * @param  array<int, mixed>  $completedLabIds  ids of the labs with a completed attempt, as keys
+     * @return list<string>
+     */
+    public function labsMissingFor(array $completedLabIds): array
+    {
+        return $this->labsInSyllabusOrder()
+            ->reject(fn (Laboratory $lab) => $lab->isLiveNotStarted() || array_key_exists($lab->id, $completedLabIds))
+            ->pluck('title')
+            ->values()
+            ->all();
+    }
+
+    /**
+     * Whether progress over the class's labs earns the certificate: the class's share of labs
+     * passed, and every lab submitted.
+     */
+    public function meetsCertificateRules(int $total, int|float $percent, array $missing): bool
+    {
+        return $total > 0 && $percent >= ($this->passing_threshold ?? 75) && $missing === [];
+    }
+
+    /**
+     * Where a student stands for the certificate. A lab counts as passed once an attempt
+     * reaches the class's lab pass score. A grade still waiting for the instructor doesn't
+     * count yet: it comes from pattern checks, which can't tell working code from code that
+     * only names the right things. On top of the share of labs passed, every lab needs a
+     * completed attempt; 'missing' names the ones without (see labsMissingFor). Not cached,
+     * because a grade change must show at once.
+     *
+     * @return array{passed: int, total: int, percent: int|float, under_review: int, missing: list<string>, eligible: bool}
      */
     public function certificateProgress(User $student): array
     {
-        $labIds = $this->allLaboratoryIds();
+        $labIds = $this->labsInSyllabusOrder()->pluck('id')->all();
         $attempts = LabSession::where('user_id', $student->id)
             ->where('status', 'completed')
             ->whereIn('lab_id', $labIds)
@@ -229,12 +292,15 @@ class SchoolClass extends Model
             ->diff($passed);
 
         $progress = LabSession::progressOver($labIds, $passed->flip()->all());
+        $missing = $this->labsMissingFor($attempts->pluck('lab_id', 'lab_id')->all());
 
         return [
             'passed' => $progress['completed'],
             'total' => $progress['total'],
             'percent' => $progress['percent'],
             'under_review' => $underReview->count(),
+            'missing' => $missing,
+            'eligible' => $this->meetsCertificateRules($progress['total'], $progress['percent'], $missing),
         ];
     }
 

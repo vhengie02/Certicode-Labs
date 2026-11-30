@@ -4,7 +4,6 @@ namespace App\Support;
 
 use App\Models\Laboratory;
 use App\Models\LabSession;
-use App\Models\Module;
 use App\Models\SchoolClass;
 use App\Models\User;
 use Illuminate\Support\Collection;
@@ -30,6 +29,9 @@ use OpenSpout\Writer\XLSX\Writer;
  * - Without a completed attempt the cell says whether the student is working on the lab or
  *   their attempt ended unsubmitted; a lab never opened is blank.
  * - On a team lab each student has their own attempt, which the team's submit grades.
+ * - The certificate column applies the certificate's rules (SchoolClass::meetsCertificateRules):
+ *   the class's share of labs passed, and a completed attempt on every lab. The labs a student
+ *   hasn't submitted are named, as SchoolClass::labsMissingFor names them.
  *
  * Loads in a fixed number of queries whatever the class size: the module tree, the students,
  * and their attempts (with teams and regraders), never one per student or lab.
@@ -55,7 +57,7 @@ class ClassGradebook
 
     /**
      * @param  Collection<int, Laboratory>  $labs  in syllabus order, each with its module
-     * @param  list<array{student: User, cells: array<int, array<string, mixed>>, average: ?float, passed: int, percent: int|float, meets: bool}>  $rows
+     * @param  list<array{student: User, cells: array<int, array<string, mixed>>, average: ?float, passed: int, percent: int|float, missing: list<string>, meets: bool}>  $rows
      */
     private function __construct(
         public readonly SchoolClass $class,
@@ -68,7 +70,7 @@ class ClassGradebook
     public static function for(SchoolClass $class): self
     {
         $class->loadModuleTree();
-        $labs = self::labsInSyllabusOrder($class);
+        $labs = $class->labsInSyllabusOrder();
         $labIds = $labs->pluck('id')->all();
 
         $students = $class->students()
@@ -99,11 +101,16 @@ class ClassGradebook
         foreach ($students as $student) {
             $cells = [];
             $passedLabIds = [];
+            $submittedLabIds = [];
             $total = 0.0;
             foreach ($labs as $lab) {
                 $theirs = $attempts->get($student->id)?->get($lab->id) ?? collect();
                 $cells[$lab->id] = self::cell($theirs);
                 $total += $cells[$lab->id]['score'] ?? 0;
+
+                if ($theirs->contains('status', 'completed')) {
+                    $submittedLabIds[$lab->id] = $lab->id;
+                }
 
                 // Passed as the certificate counts it: a final grade at the lab pass score
                 if ($theirs->contains(fn (LabSession $attempt) => $attempt->status === 'completed'
@@ -114,6 +121,7 @@ class ClassGradebook
             }
 
             $progress = LabSession::progressOver($labIds, $passedLabIds);
+            $missing = $class->labsMissingFor($submittedLabIds);
             $rows[] = [
                 'student' => $student,
                 'cells' => $cells,
@@ -121,36 +129,12 @@ class ClassGradebook
                 'average' => $labs->isEmpty() ? null : round($total / $labs->count(), 2),
                 'passed' => $progress['completed'],
                 'percent' => $progress['percent'],
-                'meets' => $progress['total'] > 0 && $progress['percent'] >= $threshold,
+                'missing' => $missing,
+                'meets' => $class->meetsCertificateRules($progress['total'], $progress['percent'], $missing),
             ];
         }
 
         return new self($class, $labs, $rows, $labPassScore, $threshold);
-    }
-
-    /**
-     * The labs in the order the syllabus lists them: each module's own labs, then its
-     * sections', depth first. Reads the tree loadModuleTree() already loaded.
-     *
-     * @return Collection<int, Laboratory>
-     */
-    private static function labsInSyllabusOrder(SchoolClass $class): Collection
-    {
-        $walk = function (Module $module) use (&$walk): array {
-            $labs = $module->laboratories->sortBy('id')->each(fn (Laboratory $lab) => $lab->setRelation('module', $module))->all();
-            foreach ($module->children as $child) {
-                $labs = array_merge($labs, $walk($child));
-            }
-
-            return $labs;
-        };
-
-        $labs = [];
-        foreach ($class->modules->whereNull('parent_id')->sortBy('order_index') as $module) {
-            $labs = array_merge($labs, $walk($module));
-        }
-
-        return collect($labs)->unique('id')->values();
     }
 
     /**
@@ -237,10 +221,13 @@ class ClassGradebook
         $sheet->setSheetView((new SheetView)->setFreezeRow(2)->setFreezeColumn('C'));
         $sheet->setColumnWidth(28, 1);
         $sheet->setColumnWidth(32, 2);
-        $lastColumn = 2 + $this->labs->count() + 2;
-        $sheet->setColumnWidthForRange(14, 3, $lastColumn + 1);
+        // Zero-based, as AutoFilter counts: the labs, then Average, Labs passed, Labs not submitted, Certificate eligible
+        $lastColumn = 2 + $this->labs->count() + 3;
+        $sheet->setColumnWidthForRange(14, 3, $lastColumn - 1);
+        $sheet->setColumnWidth(28, $lastColumn);
+        $sheet->setColumnWidth(14, $lastColumn + 1);
 
-        $header = ['Student', 'Email', ...$this->labs->pluck('title')->all(), 'Average', "Labs passed (at {$this->labPassScore}%)", "Meets {$this->threshold}% threshold"];
+        $header = ['Student', 'Email', ...$this->labs->pluck('title')->all(), 'Average', "Labs passed (at {$this->labPassScore}%)", 'Labs not submitted', "Certificate eligible ({$this->threshold}% passed, every lab submitted)"];
         $writer->addRow($this->textRow($header, $bold));
 
         foreach ($this->rows as $row) {
@@ -250,6 +237,7 @@ class ClassGradebook
             }
             $cells[] = Cell::fromValue($row['average']);
             $cells[] = self::text("{$row['passed']}/{$this->labs->count()}");
+            $cells[] = self::text(implode(', ', $row['missing']));
             $cells[] = self::text($row['meets'] ? 'Yes' : 'No');
             $writer->addRow(new Row($cells));
         }

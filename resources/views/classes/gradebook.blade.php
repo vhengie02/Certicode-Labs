@@ -23,7 +23,7 @@
     </x-page-header>
 
     <div class="flex flex-wrap items-center gap-x-6 gap-y-2 text-sm text-[#888888]">
-        <span>A lab is passed at <span class="text-[#ededed]">{{ $gradebook->labPassScore }}%</span>; the certificate needs <span class="text-[#ededed]">{{ $gradebook->threshold }}%</span> of labs passed.</span>
+        <span>A lab is passed at <span class="text-[#ededed]">{{ $gradebook->labPassScore }}%</span>; the certificate needs <span class="text-[#ededed]">{{ $gradebook->threshold }}%</span> of labs passed and a submitted attempt on every lab.</span>
         <span class="inline-flex items-center gap-1.5"><span class="h-2.5 w-2.5 rounded-sm bg-sky-400/70" aria-hidden="true"></span>Regraded by an instructor</span>
         <span class="inline-flex items-center gap-1.5"><span class="h-2.5 w-2.5 rounded-sm bg-amber-400/70" aria-hidden="true"></span>Provisional, waiting for your review</span>
     </div>
@@ -98,9 +98,12 @@
                                 <td class="px-3 py-3 text-right whitespace-nowrap tabular-nums text-[#a3a3a3]">{{ $row['passed'] }}/{{ $labCount }}</td>
                                 <td class="px-5 py-3 text-right whitespace-nowrap">
                                     @if ($row['meets'])
-                                        <span class="ui-badge ui-badge-brand">Meets {{ $gradebook->threshold }}%</span>
+                                        <span class="ui-badge ui-badge-brand">Eligible</span>
                                     @else
                                         <span class="text-xs text-[#888888]">{{ $row['percent'] }}% of labs</span>
+                                        @if ($row['missing'])
+                                            <span class="block max-w-[16rem] ml-auto whitespace-normal text-[11px] text-amber-300">Not submitted: {{ implode(', ', $row['missing']) }}</span>
+                                        @endif
                                     @endif
                                 </td>
                             </tr>

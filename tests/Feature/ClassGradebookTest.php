@@ -191,6 +191,8 @@ class ClassGradebookTest extends TestCase
         // Alice: 2 of 3 labs passed at 70 = 67%, over the 60% threshold
         $this->attempt($this->alice, $this->labs[0], ['performance_score' => 70]);
         $this->attempt($this->alice, $this->labs[1], ['performance_score' => 100]);
+        // Every lab needs a submitted attempt, at any grade
+        $this->attempt($this->alice, $this->labs[2], ['performance_score' => 10]);
         // Bob: 1 of 3 passed = 33%; the 69.9 is below the lab pass score
         $this->attempt($this->bob, $this->labs[0], ['performance_score' => 69.9]);
         $this->attempt($this->bob, $this->labs[2], ['performance_score' => 30, 'instructor_grade_override' => 75, 'overridden_by' => $this->instructor->id]);
@@ -198,13 +200,15 @@ class ClassGradebookTest extends TestCase
         [$alice, $bob] = $this->gradebook()->rows;
 
         $this->assertSame('Alice Able', $alice['student']->name);
-        $this->assertEquals(56.67, $alice['average']);
+        $this->assertEquals(60, $alice['average']);
         $this->assertSame(2, $alice['passed']);
         $this->assertEquals(67, $alice['percent']);
+        $this->assertSame([], $alice['missing']);
         $this->assertTrue($alice['meets']);
 
         $this->assertEquals(48.3, $bob['average']);
         $this->assertSame(1, $bob['passed']);
+        $this->assertSame(['Arrays'], $bob['missing']);
         $this->assertFalse($bob['meets']);
     }
 
@@ -301,11 +305,12 @@ class ClassGradebookTest extends TestCase
 
         $this->assertSame(['Gradebook', 'Regrades'], array_keys($sheets));
         $this->assertSame(
-            ['Student', 'Email', 'Loops', 'Arrays', 'Classes', 'Average', 'Labs passed (at 70%)', 'Meets 60% threshold'],
+            ['Student', 'Email', 'Loops', 'Arrays', 'Classes', 'Average', 'Labs passed (at 70%)', 'Labs not submitted', 'Certificate eligible (60% passed, every lab submitted)'],
             $sheets['Gradebook'][0],
         );
-        $this->assertEquals(['Alice Able', 'alice.able@example.com', 85, 77.25, '', 54.08, '2/3', 'Yes'], $sheets['Gradebook'][1]);
-        $this->assertEquals(['Bob Baker', 'bob.baker@example.com', 91, 'Timed out', 'In progress', 30.33, '0/3', 'No'], $sheets['Gradebook'][2]);
+        // Alice passed enough labs but never opened Classes, so she isn't eligible
+        $this->assertEquals(['Alice Able', 'alice.able@example.com', 85, 77.25, '', 54.08, '2/3', 'Classes', 'No'], $sheets['Gradebook'][1]);
+        $this->assertEquals(['Bob Baker', 'bob.baker@example.com', 91, 'Timed out', 'In progress', 30.33, '0/3', 'Arrays, Classes', 'No'], $sheets['Gradebook'][2]);
         $this->assertCount(3, $sheets['Gradebook']);
         // Grades are numbers Excel can sum, not text
         $this->assertIsNumeric($sheets['Gradebook'][1][2]);

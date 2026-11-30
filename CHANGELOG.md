@@ -1,5 +1,13 @@
 # Changelog
 
+## 2026-11-30
+
+- A certificate now needs a submitted attempt on every lab in the class. Before, a student only had to pass the class's share of labs (75% by default), so a student could skip labs and still get the certificate. Now a student who missed any lab gets no certificate, even when the share of labs passed is above the threshold. The rule applies to every class, whether the instructor ends it, its end date passes, or the student claims the certificate.
+- A lab counts as submitted when it has a completed attempt, at any grade. A low grade still counts against the share of labs passed, and a grade waiting for the instructor's review counts as submitted but not as passed. A lab counts as missing when it has no attempt, an attempt that timed out unsubmitted, or an attempt still in progress. An attempt the instructor reopened counts as missing until the student submits it again.
+- A live lab the instructor never opened is not required, since no student could take it. A live lab that was opened is required, even after it closed.
+- The student's class page lists the labs they still have to submit. A refused claim names them too. The instructor's gradebook names each student's missing labs under the certificate column, and its "Meets 75%" badge is now "Eligible". The Excel export has a new "Labs not submitted" column, and its last column is now "Certificate eligible". The class page, the class form, the "End class" card and the dashboard's empty certificate list describe the new rule.
+- Certificates issued before this change stay valid.
+
 ## 2026-11-29
 
 - A paste into a lab file with no unsaved changes is now flagged. VS Code can report the pasted text before it marks the file as changed, and the extension ignored every large insert into a file that wasn't marked yet. A paste was therefore missed whenever the file had just been saved, and text inserted by an AI tool was missed the same way. The extension now waits up to a quarter of a second for the file to be marked. A reload from disk never marks it, so a reload is still not reported as a paste. The fix is in VS Code extension 1.11.4, which also carries everything in 1.11.3. `min_version` is now 1.11.4, so students on older builds are told to update; they are not refused.

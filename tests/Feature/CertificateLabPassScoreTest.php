@@ -69,6 +69,8 @@ class CertificateLabPassScoreTest extends TestCase
     public function test_enough_labs_at_the_pass_score_earn_the_certificate(): void
     {
         $this->attempt($this->labs[0], ['performance_score' => 70]);
+        // Every lab needs a submitted attempt, at any grade
+        $this->attempt($this->labs[1], ['performance_score' => 0]);
 
         $this->assertNotNull($this->issue()['certificate']);
     }
@@ -107,6 +109,7 @@ class CertificateLabPassScoreTest extends TestCase
     public function test_a_provisional_grade_waits_for_the_instructor(): void
     {
         $attempt = $this->attempt($this->labs[0], ['performance_score' => 100, 'ai_grade_summary' => ['needs_review' => true]]);
+        $this->attempt($this->labs[1], ['performance_score' => 0]);
 
         $result = $this->issue();
         $this->assertNull($result['certificate']);
@@ -153,7 +156,7 @@ class CertificateLabPassScoreTest extends TestCase
 
         $this->actingAs($this->student)
             ->post(route('classes.claim-certificate', $this->class->id))
-            ->assertSessionHas('error', "You need 70% or more on 50% of this class's labs to claim a certificate. You've passed 0 of 2. Your instructor still has to review 1 grade.");
+            ->assertSessionHas('error', "You need 70% or more on 50% of this class's labs to claim a certificate. You've passed 0 of 2. Your instructor still has to review 1 grade. A certificate needs a submitted attempt on every lab. Not submitted yet: Arrays.");
     }
 
     public function test_class_page_counts_passed_labs_and_shows_grades_under_review(): void
