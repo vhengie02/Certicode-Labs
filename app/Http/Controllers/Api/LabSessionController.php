@@ -19,6 +19,7 @@ use App\Models\TeamDocUpdate;
 use App\Models\TelemetryLog;
 use App\Models\User;
 use App\Notifications\CameraFlagNotification;
+use App\Services\AnomalyWarnings;
 use App\Services\CodeSimilarityService;
 use App\Services\LabTeams;
 use App\Services\LlmEvaluationService;
@@ -283,6 +284,8 @@ class LabSessionController extends Controller
         return response()->json([
             'status' => 'success',
             'log' => $log,
+            // Fresh: a flag above may have given a warning or stopped the attempt
+            'anomaly_warnings' => AnomalyWarnings::forStudent($session->fresh('laboratory')),
         ]);
     }
 
@@ -328,6 +331,8 @@ class LabSessionController extends Controller
                 'severity' => $anomaly->severity,
                 'description' => $anomaly->description,
                 'snapshot_url' => $anomaly->snapshot_url,
+                // Which anomaly warning this flag gave the student, if any (AnomalyWarnings)
+                'warning_number' => $anomaly->warning_number,
                 'created_at' => $anomaly->created_at ? $anomaly->created_at->toIso8601String() : now()->toIso8601String(),
                 'user_id' => $session->user_id,
                 'student_name' => $session->user->name ?? 'Student',
@@ -783,6 +788,8 @@ class LabSessionController extends Controller
             'live_started_at' => $lab->live_started_at,
             'live_duration_minutes' => $lab->live_duration_minutes ?? $lab->time_limit ?? 60,
             'performance_score' => $session->performance_score,
+            // What the student is told about anomaly warnings: never the flags themselves
+            'anomaly_warnings' => AnomalyWarnings::forStudent($session),
             'completed_tasks' => $session->completed_tasks ?? [],
             'keystroke_count' => (int) $session->keystroke_count,
             'diff_stats' => $session->diff_stats ?? ['lines_added' => 0, 'lines_deleted' => 0, 'lines_modified' => 0],
@@ -1903,6 +1910,7 @@ class LabSessionController extends Controller
                 'is_active' => false,
                 'message' => "Session is {$session->status}.",
                 'time_remaining_seconds' => 0,
+                'anomaly_warnings' => AnomalyWarnings::forStudent($session),
             ]);
         }
 
@@ -1946,6 +1954,7 @@ class LabSessionController extends Controller
             'connection_state' => 'active',
             'is_active' => true,
             'time_remaining_seconds' => $remainingSeconds,
+            'anomaly_warnings' => AnomalyWarnings::forStudent($session),
             'timestamp' => now()->toIso8601String(),
             ...$this->extensionVersionStatus(
                 $isVscode ? $this->extensionVersionFrom($request) : $this->vscodeConnection($session->id)['extension_version']

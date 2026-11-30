@@ -225,6 +225,8 @@ Route::middleware(['auth', 'legal.accepted'])->group(function () {
     Route::get('/laboratories/{id}/monitoring/data', [InstructorMonitoringController::class, 'streamData'])->name('instructor.monitoring.data');
     Route::get('/laboratories/{id}/monitoring/plagiarism', [InstructorMonitoringController::class, 'checkPlagiarism'])->name('instructor.monitoring.plagiarism');
     Route::post('/instructor/sessions/{id}/override-grade', [InstructorMonitoringController::class, 'overrideGrade'])->name('instructor.sessions.override-grade');
+    Route::post('/instructor/sessions/{id}/anomaly-stop', [InstructorMonitoringController::class, 'stopForAnomalies'])->name('instructor.sessions.anomaly-stop');
+    Route::post('/instructor/sessions/{id}/anomaly-deduction', [InstructorMonitoringController::class, 'deductForAnomalies'])->name('instructor.sessions.anomaly-deduction');
     Route::get('/instructor/sessions/{id}/files', [InstructorMonitoringController::class, 'sessionFiles'])->name('instructor.sessions.files');
     Route::get('/instructor/sessions/{id}/files/download/{file?}', [InstructorMonitoringController::class, 'downloadSessionFiles'])->whereNumber('file')->name('instructor.sessions.files.download');
 

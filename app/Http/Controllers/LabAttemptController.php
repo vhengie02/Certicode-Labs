@@ -376,7 +376,7 @@ class LabAttemptController extends Controller
             ->where('user_id', $session->user_id)
             ->when(! $isOwner && ! $isStaff, fn ($q) => $q->where('group_id', $session->group_id))
             ->orderBy('id')
-            ->get(['id', 'lab_id', 'user_id', 'status', 'performance_score', 'instructor_grade_override', 'started_at', 'ended_at']);
+            ->get(['id', 'lab_id', 'user_id', 'status', 'performance_score', 'instructor_grade_override', 'anomaly_deduction', 'started_at', 'ended_at']);
         // Only completed attempts count, and the best grade among them is the one kept
         $counting = $attempts->where('status', 'completed')->sortByDesc(fn ($a) => $a->effective_score)->first();
         $attemptNumber = $attempts->search(fn ($a) => $a->id === $session->id);

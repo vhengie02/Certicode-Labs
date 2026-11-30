@@ -118,6 +118,15 @@
                         <a :href="extensionDownloadUrl" download="{{ \App\Support\ExtensionDownload::filename() }}" class="ui-btn ui-btn-secondary text-xs shrink-0">Download update (.vsix)</a>
                     </div>
 
+                    <!-- Anomaly warnings: the count and a plain sentence from the server, never the flag's details -->
+                    <div x-show="anomalyWarnings && anomalyWarnings.count > 0 && anomalyWarnings.latest" x-cloak role="status"
+                         class="mt-4 rounded-lg border px-4 py-3 text-xs leading-relaxed"
+                         :class="anomalyWarnings && anomalyWarnings.limit_reached ? 'border-rose-500/40 bg-rose-500/10 text-rose-200' : 'border-amber-500/30 bg-amber-500/10 text-amber-200'">
+                        <strong class="font-semibold" x-text="anomalyWarnings ? 'Warning ' + anomalyWarnings.count + ' of ' + anomalyWarnings.max + ':' : ''"></strong>
+                        <span x-text="anomalyWarnings && anomalyWarnings.latest ? anomalyWarnings.latest.message : ''"></span>
+                        <span x-text="anomalyWarnings ? anomalyWarnings.next_step : ''"></span>
+                    </div>
+
                     <div class="mt-4 grid grid-cols-1 md:grid-cols-3 gap-4 items-center">
                         <!-- Compact Live Camera Viewport -->
                         <div class="relative rounded-lg overflow-hidden border border-[#2e2e2e] bg-[#0d0d0d] aspect-video flex items-center justify-center">
@@ -736,6 +745,9 @@
                                                 @if ($result->instructor_grade_override !== null)
                                                     <span class="block text-[10px] text-[#888888]">regraded</span>
                                                 @endif
+                                                @if ($result->anomaly_deduction !== null)
+                                                    <span class="block text-[10px] text-red-300">&minus;{{ $fmtGrade($result->anomaly_deduction) }} points</span>
+                                                @endif
                                             @endif
                                         </span>
                                     </a>
@@ -899,6 +911,8 @@ function preLabCameraGate(labId, initialSessionId) {
         proctorStatusText: 'Face Present (Normal)',
         vscodeUrl: '',
         pingCount: 0,
+        // What the server says about the student's anomaly warnings (AnomalyWarnings::forStudent)
+        anomalyWarnings: null,
         absenceCount: 0,
         cameraDisconnectReported: false,
         lastAbsenceAlertAt: 0,
@@ -1964,6 +1978,7 @@ function preLabCameraGate(labId, initialSessionId) {
                 if (res.ok) {
                     const data = await res.json();
                     this.pingCount++;
+                    if (data && data.anomaly_warnings) this.anomalyWarnings = data.anomaly_warnings;
                     if (data && data.is_active === false) {
                         this.stopProctoring();
                         this.proctorStatus = 'disconnected';
@@ -1980,7 +1995,7 @@ function preLabCameraGate(labId, initialSessionId) {
             if (!this.activeSessionId) return;
             const csrfToken = document.querySelector('meta[name="csrf-token"]')?.getAttribute('content') || '{{ csrf_token() }}';
             try {
-                await fetch(`/v1/sessions/${this.activeSessionId}/telemetry`, {
+                const res = await fetch(`/v1/sessions/${this.activeSessionId}/telemetry`, {
                     method: 'POST',
                     headers: {
                         'Content-Type': 'application/json',
@@ -1992,6 +2007,14 @@ function preLabCameraGate(labId, initialSessionId) {
                         payload: payload
                     })
                 });
+                // A camera flag may have given a warning, or stopped the attempt
+                if (res.ok) {
+                    const data = await res.json().catch(() => null);
+                    if (data && data.anomaly_warnings) {
+                        this.anomalyWarnings = data.anomaly_warnings;
+                        if (data.anomaly_warnings.stopped) this.sendPing();
+                    }
+                }
             } catch (err) {
                 console.warn(`Failed to send telemetry event ${eventType}:`, err);
             }
