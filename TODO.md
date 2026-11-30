@@ -549,9 +549,11 @@ A multi-agent audit found 93 issues (5 critical, 17 high). All criticals and hig
   - Extension 1.11.0 creates a folder for each lab, named from the lab title and ending in `-lab<id>` (e.g. `java-oop-basics-lab12`), and writes the starter files inside it instead of the workspace root. A resume finds the folder again by the id, so a renamed lab keeps its work.
   - The missing-file check, line counts, paste check, Check Progress, Submit, read-only files and shared typing all look in the lab folder. A lab started on an older build keeps its files at the workspace root until it ends.
   - Tests: [`labFolder.test.ts`](file:///C:/Users/vheng/PROJECTS/Certicode%20Labs/certicode-labs-extension/src/test/labFolder.test.ts).
-- [ ] **Class gradebook with Excel export**:
-  - A class list where the instructor sees each student's grade on every lab in the class.
-  - Export the gradebook as an Excel file for grading.
+- [x] **Class gradebook with Excel export ([`ClassGradebook.php`](file:///C:/Users/vheng/PROJECTS/Certicode%20Labs/app/Support/ClassGradebook.php))**:
+  - `GET /classes/{id}/gradebook`, linked from the class page: one row per enrolled student, one column per lab in syllabus order. A lab's grade is the student's best completed attempt by effective score (the instructor's regrade over the AI score); regrades are marked with the AI score, who and why, and grades waiting for review show as provisional. A cell without a grade says "In progress" or "Timed out", or shows "–" for a lab never opened, so it never reads as 0. Each grade opens its attempt.
+  - Summary columns: average over every lab (no grade counts as 0), labs passed at the class's lab pass score, and whether that meets the class's passing threshold, by the certificate's rules (a provisional grade doesn't count as passed). On a team lab each student shows their own attempt, which carries the team's grade.
+  - `GET /classes/{id}/gradebook/export` streams an .xlsx built with OpenSpout, the library the roster import already uses: grades as numbers, regrades shaded blue and provisional grades yellow with a note, a second "Regrades" sheet, and text starting with "=" kept as text.
+  - Class instructor and admins only. Tests: [`ClassGradebookTest.php`](file:///C:/Users/vheng/PROJECTS/Certicode%20Labs/tests/Feature/ClassGradebookTest.php).
 - [ ] **Three warnings, then an anomaly action the instructor picks**:
   - When the system detects an anomaly, the student gets a warning. After three warnings, the lab's anomaly mode decides what happens next.
   - **Automatic mode**: the system stops the student's coding session and submits it.
