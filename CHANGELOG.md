@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026-11-30
+
+- Paste detection was checked again after a manual test recorded no paste. The live database shows that every lab attempt of that test ran VS Code extension 1.11.1, which missed any paste into a file with no unsaved changes. Its one attempt on 1.11.4 did record its paste. In a real VS Code, 1.11.4 flags a paste made with Ctrl + V, Shift + Insert, right-click Paste and Edit > Paste, into saved and unsaved files, with Auto Save off, after a delay or on focus change. The same paths on 1.11.1 flag only a paste into a file that already had unsaved changes. Pasting the same text into the same file again raises no new flag: that text is already in the file, so it counts as the student's own code (Suppression Rule A). A Windows clipboard history (Win + V) paste puts the chosen item on the clipboard and then pastes it, so it is checked like Ctrl + V. It was not driven automatically, because that needs keystrokes on the real desktop. No code changed. A new test sends a paste the way the extension does, in a solo and a team lab, and checks that the flag, the pasted code and the paste count reach both instructor monitoring views.
+
 ## 2026-11-29
 
 - A paste into a lab file with no unsaved changes is now flagged. VS Code can report the pasted text before it marks the file as changed, and the extension ignored every large insert into a file that wasn't marked yet. A paste was therefore missed whenever the file had just been saved, and text inserted by an AI tool was missed the same way. The extension now waits up to a quarter of a second for the file to be marked. A reload from disk never marks it, so a reload is still not reported as a paste. The fix is in VS Code extension 1.11.4, which also carries everything in 1.11.3. `min_version` is now 1.11.4, so students on older builds are told to update; they are not refused.
