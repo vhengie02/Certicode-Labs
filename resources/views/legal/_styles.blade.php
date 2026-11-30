@@ -3,6 +3,7 @@
     .legal { max-width: 46rem; margin: 0 auto; color: #a3a3a3; font-size: 15px; line-height: 1.7; }
     .legal h1 { color: #ededed; font-size: 30px; font-weight: 700; line-height: 1.2; letter-spacing: -0.01em; }
     .legal h2 { color: #ededed; font-size: 18px; font-weight: 600; margin-top: 2.25rem; margin-bottom: 0.5rem; scroll-margin-top: 1rem; }
+    .legal h3 { color: #ededed; font-size: 15px; font-weight: 600; margin-top: 1.5rem; margin-bottom: 0.5rem; scroll-margin-top: 1rem; }
     .legal p, .legal ul, .legal .legal-table { margin-top: 0.75rem; }
     .legal ul { list-style: disc; padding-left: 1.25rem; }
     .legal li { margin-top: 0.3rem; }

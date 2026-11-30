@@ -10,6 +10,8 @@ use App\Models\User;
 use App\Services\CodeSimilarityService;
 use App\Support\CameraCheckFrame;
 use App\Support\DeviceLabel;
+use App\Support\FaceIdentity;
+use App\Support\FaceScan;
 use App\Support\ServerFaceCount;
 use Carbon\Carbon;
 use Illuminate\Http\Request;
@@ -120,14 +122,15 @@ class LabAttemptController extends Controller
      * moves the picture onto the attempt.
      *
      * @param  array{server_check: string, server_face_count: int|null}|null  $serverCheck  From ServerFaceCount::check()
+     * @param  array{result: string, distance: float, server_check: string}|null  $faceMatch  How the face scan matched the enrolled face
      */
-    public static function rememberCameraCheck(Request $request, int $labId, bool $lowLight, CameraCheckFrame $frame, ?array $serverCheck = null): void
+    public static function rememberCameraCheck(Request $request, int $labId, bool $lowLight, CameraCheckFrame $frame, ?array $serverCheck = null, ?array $faceMatch = null): void
     {
         if ($request->hasSession()) {
             $request->session()->put("camera_verified_lab_{$labId}", [
                 'verified_at' => now()->toIso8601String(),
                 'low_light' => $lowLight,
-                'frame' => self::cameraFramePayload($frame, $serverCheck),
+                'frame' => self::cameraFramePayload($frame, $serverCheck) + ($faceMatch ? ['face_match' => $faceMatch] : []),
             ]);
             $request->session()->forget("camera_failures_lab_{$labId}");
         }
@@ -211,9 +214,13 @@ class LabAttemptController extends Controller
      */
     public static function flagUnusualCameraCheck(LabSession $session, array $frame): void
     {
+        self::flagFaceReenrollment($session);
+
         if (empty($frame['image_base64'])) {
             return;
         }
+
+        self::flagFaceMatch($session, $frame);
 
         if (! empty($frame['frame_notes'])) {
             Anomaly::create([
@@ -250,6 +257,69 @@ class LabAttemptController extends Controller
                 ],
             ]);
         }
+    }
+
+    /**
+     * Flag a camera check whose face scan passed but needs the instructor's eye: a face only
+     * weakly like the enrolled one, or a scan the server couldn't measure, so the match rests
+     * on the browser's word (FaceScan).
+     *
+     * @param  array<string, mixed>  $frame  From cameraFramePayload(), with `face_match`
+     */
+    private static function flagFaceMatch(LabSession $session, array $frame): void
+    {
+        $match = $frame['face_match'] ?? null;
+        if (! is_array($match)) {
+            return;
+        }
+
+        $flags = [];
+        if (($match['result'] ?? null) === FaceIdentity::WEAK) {
+            $flags[] = ['face_match_weak', 'medium', "The pre-lab face scan only weakly matched the face enrolled on this account (distance {$match['distance']}). Check that the picture shows the student."];
+        }
+        if (($match['server_check'] ?? null) === FaceScan::SERVER_UNAVAILABLE) {
+            $flags[] = ['face_check_unverified', 'low', 'The server could not check the pre-lab face scan, so the face match rests on the browser. Check that the picture shows the student.'];
+        }
+
+        foreach ($flags as [$type, $severity, $description]) {
+            Anomaly::create([
+                'lab_session_id' => $session->id,
+                'type' => $type,
+                'severity' => $severity,
+                'description' => $description,
+                'image_path' => Anomaly::DB_SNAPSHOT,
+                'metadata' => [
+                    'pre_lab' => true,
+                    'face_match' => $match,
+                    'image_base64' => $frame['image_base64'],
+                ],
+            ]);
+        }
+    }
+
+    /**
+     * Flag the first lab attempt after a student scanned their face again with a different
+     * face, or after deleting their face data (FaceEnrollmentController::enroll), so the
+     * instructor checks who is taking it. Once.
+     */
+    private static function flagFaceReenrollment(LabSession $session): void
+    {
+        $student = $session->user;
+        if (! $student?->face_review_reason) {
+            return;
+        }
+
+        Anomaly::create([
+            'lab_session_id' => $session->id,
+            'type' => 'face_reenrolled',
+            'severity' => 'medium',
+            'description' => $student->face_review_reason === 'new_face'
+                ? "The student scanned their face again before this lab, and the new face doesn't match the one enrolled before. Check who is taking this lab."
+                : "The student scanned their face again before this lab, after deleting their face data, so the new face couldn't be compared with the old one. Check who is taking this lab.",
+            'metadata' => ['reason' => $student->face_review_reason],
+        ]);
+
+        $student->forceFill(['face_review_reason' => null])->save();
     }
 
     /**

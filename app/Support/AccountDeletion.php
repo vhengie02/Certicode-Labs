@@ -104,6 +104,10 @@ class AccountDeletion
         LaboratoryView::where('user_id', $user->id)->delete();
         ModuleView::where('user_id', $user->id)->delete();
 
+        // Face data goes with the account, even when the name and grades stay
+        $user->faceEnrollment()->delete();
+        DB::table('face_scan_frames')->where('user_id', $user->id)->delete();
+
         // Off every roster, except the classes a certificate points at
         DB::table('class_student')
             ->where('student_id', $user->id)
@@ -132,6 +136,10 @@ class AccountDeletion
             'notify_grade' => false,
             'notify_certificate' => false,
             'notify_integrity' => false,
+            'biometric_consent_at' => null,
+            'biometric_consent_version' => null,
+            'face_review_reason' => null,
+            'last_login_at' => null,
         ])->save();
     }
 }

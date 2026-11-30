@@ -32,12 +32,14 @@
 
     <h2 id="monitoring">4. Lab monitoring</h2>
     <p>Labs use camera checks and activity monitoring, as described in the <a href="{{ route('legal.privacy') }}#camera">Privacy Policy</a>. We ask for your consent before your first lab. You can withdraw it, but labs can't start without it.</p>
+    <p>Students also scan their face once, when they sign up or before their first lab, so camera checks can confirm the person taking a lab is the account's student. The scan and the face data it keeps are described in the <a href="{{ route('legal.privacy') }}#face-data">Privacy Policy</a> and need your explicit consent. You can delete your face data in Settings, but labs can't start without a face scan.</p>
 
     <h2 id="use">5. Acceptable use</h2>
     <p>You agree not to:</p>
     <ul>
         <li>cheat, or help someone else cheat, including by having someone else take your lab</li>
         <li>tamper with, fake or block monitoring, grading or telemetry</li>
+        <li>scan anyone's face but your own, or fake a face scan with a photo, a video or a virtual camera</li>
         <li>break into accounts or systems, or test them for weaknesses without our written permission</li>
         <li>use code runners to attack anything, mine cryptocurrency or reach outside the lab sandbox</li>
         <li>overload the service, or scrape it</li>
