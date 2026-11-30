@@ -547,9 +547,11 @@ A multi-agent audit found 93 issues (5 critical, 17 high). All criticals and hig
   - Tests: [`StaleCsrfTokenTest.php`](file:///C:/Users/vheng/PROJECTS/Certicode%20Labs/tests/Feature/StaleCsrfTokenTest.php).
 - [ ] **Extension creates a folder per lab**:
   - The extension creates a folder for each lab first, then the lab's files inside it, instead of writing files straight into the workspace.
-- [ ] **Class gradebook with Excel export**:
-  - A class list where the instructor sees each student's grade on every lab in the class.
-  - Export the gradebook as an Excel file for grading.
+- [x] **Class gradebook with Excel export ([`ClassGradebook.php`](file:///C:/Users/vheng/PROJECTS/Certicode%20Labs/app/Support/ClassGradebook.php))**:
+  - `GET /classes/{id}/gradebook`, linked from the class page: one row per enrolled student, one column per lab in syllabus order. A lab's grade is the student's best completed attempt by effective score (the instructor's regrade over the AI score); regrades are marked with the AI score, who and why, and grades waiting for review show as provisional. A cell without a grade says "In progress" or "Timed out", or shows "–" for a lab never opened, so it never reads as 0. Each grade opens its attempt.
+  - Summary columns: average over every lab (no grade counts as 0), labs passed at the class's lab pass score, and whether that meets the class's passing threshold, by the certificate's rules (a provisional grade doesn't count as passed). On a team lab each student shows their own attempt, which carries the team's grade.
+  - `GET /classes/{id}/gradebook/export` streams an .xlsx built with OpenSpout, the library the roster import already uses: grades as numbers, regrades shaded blue and provisional grades yellow with a note, a second "Regrades" sheet, and text starting with "=" kept as text.
+  - Class instructor and admins only. Tests: [`ClassGradebookTest.php`](file:///C:/Users/vheng/PROJECTS/Certicode%20Labs/tests/Feature/ClassGradebookTest.php).
 
 ---
 
