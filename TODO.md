@@ -571,10 +571,10 @@ A multi-agent audit found 93 issues (5 critical, 17 high). All criticals and hig
   - **Manual mode**: the instructor gets an alert and chooses, for that student, to stop the coding session or deduct points.
   - The instructor sets the mode. Decide whether it is set per lab or per class, which anomaly types count toward the three warnings, and how a point deduction shows next to the AI grade and instructor override (Feature 10).
   - Note: students are not shown paste flags today (Feature 4, "Student Blindness Enforcement") and mid-session camera checks are silent (Feature 8). Warnings change both rules, so update those specs too.
-- [ ] **Face enrollment at sign-up**:
-  - A new student account must scan the student's face: turn the head side to side, then face the front, then blink. The scan records the student's facial structure so no one else can take the student's place in a lab.
-  - Camera checks in labs then compare the face on camera with the enrolled face, not only count faces. Feature 8 loads no face-recognition models today, so this needs a recognition model and a stored face descriptor per student.
-  - Update the Terms and Conditions, the privacy notice and the sign-up consent: what is stored (biometric data), why, how long it is kept, and how a student can delete it.
+- [x] **Face enrollment at sign-up ([`FaceScan.php`](file:///C:/Users/vheng/PROJECTS/Certicode%20Labs/app/Support/FaceScan.php))**:
+  - PR #50. Students scan their face once after signing in (turn the head both ways in an order the server picks, face the front, blink), with a separate face data consent. The server checks the scan with the new `api/face-analyze.js` function and keeps only an encrypted face fingerprint, never a picture.
+  - Each pre-lab camera check is a short scan matched with the enrolled face (0.5 passes, up to 0.6 passes with a flag, above fails), and the lab page compares the face every 2 minutes during a lab. Students can delete or redo it in Settings; it is deleted after 12 months without a sign-in.
+  - Terms, Privacy Policy, sign-up consent and the lab monitoring notice updated. Details, tests and the steps to turn it on (`FACE_SCAN_ENABLED`, off until then) are under Feature 8, "Face enrollment and face matching".
 - [ ] **Paste detector recorded nothing in a manual test**:
   - The user pasted code in a lab and no paste flag was recorded, including a paste with Windows clipboard history (Win + V).
   - Extension 1.11.4 (PR #37, merged 2026-11-29) fixed pastes into a file with no unsaved changes. Check which extension version the test used, then test again with 1.11.4: Ctrl + V, Win + V, right-click Paste, into a saved file and into an unsaved file. Confirm each paste shows on the instructor's monitoring page.
