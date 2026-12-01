@@ -6,30 +6,20 @@ use PHPUnit\Framework\TestCase;
 
 /**
  * Regression test for the outage of 2026-12-01: every page returned 500 because the PHP
- * function failed to start ("Cannot find module '/var/task/launcher.launcher'"). The face scan
- * function (api/face-analyze.js) had the same maxDuration as api/index.php, and Vercel bundled
- * the two into one function, so the PHP runtime's launcher was loaded as the Node function's
- * ES module. A Node function must therefore never share the PHP function's settings.
+ * function failed to start ("Cannot find module '/var/task/launcher.launcher' imported from
+ * /opt/rust/nodejs.js"). Deployments built after about 04:00 UTC that day ran under Fluid
+ * compute's new Node bridge, which can't load the vercel-php runtime's launcher, whatever the
+ * code. With Fluid compute off the launcher loads again, so it must stay off while Laravel
+ * runs on vercel-php.
  */
 class VercelFunctionConfigTest extends TestCase
 {
-    public function test_no_node_function_shares_the_php_functions_settings(): void
+    public function test_fluid_compute_is_off_while_laravel_runs_on_vercel_php(): void
     {
-        $functions = json_decode(file_get_contents(dirname(__DIR__, 2).'/vercel.json'), true)['functions'];
-        $php = $functions['api/index.php'];
-        $phpSettings = array_diff_key($php, ['runtime' => true]);
-        $this->assertNotEmpty($phpSettings);
+        $config = json_decode(file_get_contents(dirname(__DIR__, 2).'/vercel.json'), true);
 
-        $nodeFunctions = array_filter($functions, fn (array $config, string $path) => str_ends_with($path, '.js'), ARRAY_FILTER_USE_BOTH);
-        $this->assertNotEmpty($nodeFunctions);
-
-        foreach ($nodeFunctions as $path => $config) {
-            $shared = array_intersect_key($config, $phpSettings);
-            $this->assertNotSame(
-                $phpSettings,
-                $shared,
-                "{$path} has the same settings as api/index.php, so Vercel may bundle them and break the PHP runtime"
-            );
-        }
+        $this->assertStringStartsWith('vercel-php@', $config['functions']['api/index.php']['runtime']);
+        $this->assertArrayHasKey('fluid', $config, 'vercel.json must turn Fluid compute off explicitly');
+        $this->assertFalse($config['fluid'], 'Fluid compute stops the vercel-php launcher from loading');
     }
 }
