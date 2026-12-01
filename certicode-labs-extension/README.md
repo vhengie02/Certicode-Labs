@@ -5,9 +5,9 @@ This extension integrates the **CertiCode Labs** certification-based Java learni
 ## Features
 
 -   **Session Timer**: Automatically displays elapsed time or time remaining for the active lab session (synced with the backend database).
--   **Core UI / Sidebar**: Rich sidebar panel that contains the lab title, description, tasks checklist, execution console, and feedback fields.
+-   **Core UI / Sidebar**: Rich sidebar panel that contains the lab title, description, tasks checklist, and feedback fields.
 -   **AI Check Progress**: Sends the current code to the backend for an AI-based check against the exercise's tasks and rubric using Claude. Task completion statuses (Done/Pending) and specific task comments are updated instantly in the panel.
--   **One-Click Submit**: Compiles and executes code, performs a final AI evaluation, logs completion telemetry, maps competencies for student certification, and ends the session.
+-   **One-Click Submit**: Sends the code for a final AI evaluation (the code is graded, never run), logs completion telemetry, maps competencies for student certification, and ends the session.
 -   **Connection Resilience**: Monitors connectivity and gracefully handles network disconnects by showing a prominent "Reconnecting..." state, protecting students from inactivity logs on the server side.
 
 ## Getting Started & Installation
