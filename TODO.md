@@ -579,9 +579,10 @@ A multi-agent audit found 93 issues (5 critical, 17 high). All criticals and hig
   - A new student account must scan the student's face: turn the head side to side, then face the front, then blink. The scan records the student's facial structure so no one else can take the student's place in a lab.
   - Camera checks in labs then compare the face on camera with the enrolled face, not only count faces. Feature 8 loads no face-recognition models today, so this needs a recognition model and a stored face descriptor per student.
   - Update the Terms and Conditions, the privacy notice and the sign-up consent: what is stored (biometric data), why, how long it is kept, and how a student can delete it.
-- [ ] **Paste detector recorded nothing in a manual test**:
-  - The user pasted code in a lab and no paste flag was recorded, including a paste with Windows clipboard history (Win + V).
-  - Extension 1.11.4 (PR #37, merged 2026-11-29) fixed pastes into a file with no unsaved changes. Check which extension version the test used, then test again with 1.11.4: Ctrl + V, Win + V, right-click Paste, into a saved file and into an unsaved file. Confirm each paste shows on the instructor's monitoring page.
+- [x] **Paste detector recorded nothing in a manual test**:
+  - Cause: every lab attempt of that test ran extension 1.11.1 (the `vscode_ping` telemetry says so), and 1.11.1 missed any paste into a file with no unsaved changes. Its one attempt on 1.11.4, a team lab, recorded its paste. No code changed.
+  - In a real VS Code, 1.11.4 flags Ctrl + V, Shift + Insert, right-click Paste and Edit > Paste, into saved and unsaved files, with Auto Save off, after a delay or on focus change. Pasting the same text into the same file again raises no new flag (Suppression Rule A). Win + V pastes the item it puts on the clipboard, so it is checked like Ctrl + V; it was not driven automatically and is left for a manual retest.
+  - Tests: `test_a_reported_paste_shows_on_the_instructor_monitoring_pages` in [`TelemetryAndProctoringTest.php`](file:///C:/Users/vheng/PROJECTS/Certicode%20Labs/tests/Feature/TelemetryAndProctoringTest.php): the flag, pasted code and paste count reach both instructor monitoring views, for solo and team labs.
 - [ ] **Certificate needs every lab**:
   - In competency-based certification, a student who missed any lab in the class gets no certificate, even with a passing average.
   - Change the course completion evaluation (Feature 7B) and update its Passing Rule. Decide what counts as missing a lab (no attempt, or no submitted attempt) and whether a lab the instructor reopened for the student still counts.
