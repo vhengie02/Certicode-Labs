@@ -585,9 +585,10 @@ A multi-agent audit found 93 issues (5 critical, 17 high). All criticals and hig
 - [ ] **Paste detector recorded nothing in a manual test**:
   - The user pasted code in a lab and no paste flag was recorded, including a paste with Windows clipboard history (Win + V).
   - Extension 1.11.4 (PR #37, merged 2026-11-29) fixed pastes into a file with no unsaved changes. Check which extension version the test used, then test again with 1.11.4: Ctrl + V, Win + V, right-click Paste, into a saved file and into an unsaved file. Confirm each paste shows on the instructor's monitoring page.
-- [ ] **Certificate needs every lab**:
+- [x] **Certificate needs every lab ([`SchoolClass.php`](file:///C:/Users/vheng/PROJECTS/Certicode%20Labs/app/Models/SchoolClass.php))**:
   - In competency-based certification, a student who missed any lab in the class gets no certificate, even with a passing average.
-  - Change the course completion evaluation (Feature 7B) and update its Passing Rule. Decide what counts as missing a lab (no attempt, or no submitted attempt) and whether a lab the instructor reopened for the student still counts.
+  - Done in the course completion evaluation (Feature 7B), whose Passing Rule now has both conditions. Decided: a completed attempt at any grade counts as submitted; a timed-out, in-progress or reopened-but-not-resubmitted attempt counts as missing; a live lab never opened is skipped; the rule applies to every class, with no setting.
+  - The student's class page, a refused claim and the gradebook (page and Excel export) name the missing labs. Tests: [`CertificateEveryLabTest.php`](file:///C:/Users/vheng/PROJECTS/Certicode%20Labs/tests/Feature/CertificateEveryLabTest.php).
 
 ---
 
