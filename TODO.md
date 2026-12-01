@@ -324,7 +324,7 @@ This document outlines the final feature specifications, implementation tasks, a
   - Measured locally on 640x480 JPEGs: under 1 s for the first call of a fresh process (loading included), about 0.4 s warm, 1.3 s when no face is found (every pass runs). About 21 MB bundled.
 - [ ] **Follow-ups**:
   - Tune face-detection thresholds (0.10–0.20) against real webcams, especially with a real face in a dim room.
-  - Turn on the server face count: set `FACE_COUNT_SECRET` and `FACE_COUNT_URL` on Vercel, deploy, check `POST /api/face-count` answers 401 without the secret, then set `FACE_COUNT_ENABLED=true`. Watch `camera_check_mismatch` flags and `server_check: unavailable` checks for a week; dim rooms may disagree, since the server sees one JPEG and not the live video.
+  - Server face count: `FACE_COUNT_SECRET`, `FACE_COUNT_URL` and `FACE_COUNT_ENABLED` are set on Vercel (2026-11-17), and `POST /api/face-count` answers 401 without the secret (checked 2026-12-01). Confirm `FACE_COUNT_ENABLED` is `true`, then watch `camera_check_mismatch` flags and `server_check: unavailable` checks for a week; dim rooms may disagree, since the server sees one JPEG and not the live video.
   - A hand-made request with a real photo of the student still passes: the server count only checks that the picture shows one face. Proving the picture is live needs a challenge in the lab page (turn your head, several frames) that the server can check.
   - After deploying, check on the live site that the face models load and that a lab can't start without passing the camera check.
   - Delete legacy public snapshot files under `storage/app/public/anomalies/` once no longer needed.
@@ -529,8 +529,9 @@ A multi-agent audit found 93 issues (5 critical, 17 high). All criticals and hig
 
 ## 🆕 Backlog (requested November 2026)
 
-- [ ] **Instructor can run a passed submission**:
+- [ ] **Instructor can run a passed submission (shelved)**:
   - From a student's passed attempt, the instructor runs the submitted code and sees the output.
+  - Built on 2026-11-16, then removed on 2026-11-28 with all other code running: it needs a separately hosted code runner, which costs money. Grading never depended on it. Bringing it back means hosting a runner and restoring the `/execute` endpoints; [`CodeExecutionRemovedTest.php`](file:///C:/Users/vheng/PROJECTS/Certicode%20Labs/tests/Feature/CodeExecutionRemovedTest.php) guards the removal until then.
 - [x] **Class roster import from Excel; no more join code ([`ClassRoster.php`](file:///C:/Users/vheng/PROJECTS/Certicode%20Labs/app/Services/ClassRoster.php))**:
   - The instructor adds students on the class page by email, or imports an .xlsx list (first row: an Email column, optionally Name or First/Last name; first sheet, up to 1,000 rows). A per-row report lists added, added without an account, already on the roster, and not added with the reason.
   - Join code removed: no join form, route, staff code display or code generation; `school_classes.code` is nullable and old codes open nothing. Invitations and their accept step are gone; open invitations became enrollments. A student enters a class, its modules and labs only from the roster.
@@ -545,11 +546,14 @@ A multi-agent audit found 93 issues (5 critical, 17 high). All criticals and hig
   - A web form with an old token is still refused but goes back to a fresh copy with a message and the typed input (never passwords). Sign-out with no session left lands signed out; sign-out from an old tab while signed in asks again. JSON requests keep 419.
   - `layouts/auth.blade.php` lets each form post once until the page is shown again.
   - Tests: [`StaleCsrfTokenTest.php`](file:///C:/Users/vheng/PROJECTS/Certicode%20Labs/tests/Feature/StaleCsrfTokenTest.php).
-- [ ] **Extension creates a folder per lab**:
-  - The extension creates a folder for each lab first, then the lab's files inside it, instead of writing files straight into the workspace.
-- [ ] **Class gradebook with Excel export**:
-  - A class list where the instructor sees each student's grade on every lab in the class.
-  - Export the gradebook as an Excel file for grading.
+- [x] **Extension creates a folder per lab ([`labFolder.ts`](file:///C:/Users/vheng/PROJECTS/Certicode%20Labs/certicode-labs-extension/src/labFolder.ts))**:
+  - Extension 1.11.0 creates a folder for each lab first, then the lab's files inside it, instead of writing files straight into the workspace. The name is the lab title in lowercase letters, digits and dashes, ending in the lab id (`java-oop-basics-lab12`), so a resume finds it after a rename. Opening the lab folder itself uses it directly; a lab in progress from an older build keeps its files where they are.
+  - Tests: [`labFolder.test.ts`](file:///C:/Users/vheng/PROJECTS/Certicode%20Labs/certicode-labs-extension/src/test/labFolder.test.ts).
+- [x] **Class gradebook with Excel export ([`ClassGradebook.php`](file:///C:/Users/vheng/PROJECTS/Certicode%20Labs/app/Support/ClassGradebook.php))**:
+  - `GET /classes/{id}/gradebook`, linked from the class page: one row per enrolled student, one column per lab in syllabus order. A lab's grade is the student's best completed attempt by effective score (the instructor's regrade over the AI score); regrades are marked with the AI score, who and why, and grades waiting for review show as provisional. A cell without a grade says "In progress" or "Timed out", or shows "–" for a lab never opened, so it never reads as 0. Each grade opens its attempt.
+  - Summary columns: average over every lab (no grade counts as 0), labs passed at the class's lab pass score, and whether that meets the class's passing threshold, by the certificate's rules (a provisional grade doesn't count as passed). On a team lab each student shows their own attempt, which carries the team's grade.
+  - `GET /classes/{id}/gradebook/export` streams an .xlsx built with OpenSpout, the library the roster import already uses: grades as numbers, regrades shaded blue and provisional grades yellow with a note, a second "Regrades" sheet, and text starting with "=" kept as text.
+  - Class instructor and admins only. Tests: [`ClassGradebookTest.php`](file:///C:/Users/vheng/PROJECTS/Certicode%20Labs/tests/Feature/ClassGradebookTest.php).
 
 ---
 

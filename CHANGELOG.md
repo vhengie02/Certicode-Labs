@@ -1,5 +1,11 @@
 # Changelog
 
+## 2026-12-01
+
+- VS Code extension 1.11.5 no longer has the "Console output" panel. It only ever showed a code run's output, and code isn't run any more, so it could never appear. Nothing else in the extension changes. `min_version` stays at 1.11.4, so nobody is made to update.
+- The extension's README no longer mentions an execution console, and no longer says Submit compiles and runs the code.
+- The Terms no longer forbid using code runners to attack anything, mine cryptocurrency or reach outside the lab sandbox. There are no code runners any more. What users agreed to is otherwise unchanged, so `terms_version` stays the same.
+
 ## 2026-11-30
 
 - Paste detection was checked again after a manual test recorded no paste. The live database shows that every lab attempt of that test ran VS Code extension 1.11.1, which missed any paste into a file with no unsaved changes. Its one attempt on 1.11.4 did record its paste. In a real VS Code, 1.11.4 flags a paste made with Ctrl + V, Shift + Insert, right-click Paste and Edit > Paste, into saved and unsaved files, with Auto Save off, after a delay or on focus change. The same paths on 1.11.1 flag only a paste into a file that already had unsaved changes. Pasting the same text into the same file again raises no new flag: that text is already in the file, so it counts as the student's own code (Suppression Rule A). A Windows clipboard history (Win + V) paste puts the chosen item on the clipboard and then pastes it, so it is checked like Ctrl + V. It was not driven automatically, because that needs keystrokes on the real desktop. No code changed. A new test sends a paste the way the extension does, in a solo and a team lab, and checks that the flag, the pasted code and the paste count reach both instructor monitoring views.
