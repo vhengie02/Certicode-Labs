@@ -3024,18 +3024,6 @@ class SidebarProvider {
         .feedback-box { padding: 10px 12px; border-radius: var(--r-md); background: var(--surface); border: 1px solid var(--border); display: flex; flex-direction: column; gap: 8px; }
         .score { font-size: 1.35em; font-weight: 600; font-family: var(--mono); font-variant-numeric: tabular-nums; }
         .feedback-sub { padding-top: 8px; border-top: 1px solid var(--border); font-size: 0.95em; }
-        .console-output {
-            margin: 0;
-            padding: 8px 10px;
-            border-radius: var(--r-md);
-            border: 1px solid var(--border);
-            background: var(--vscode-terminal-background, var(--vscode-editor-background));
-            color: var(--vscode-terminal-foreground, var(--fg));
-            font-family: var(--mono); font-size: 0.92em;
-            white-space: pre-wrap; overflow-wrap: anywhere;
-            max-height: 180px; overflow-y: auto;
-        }
-        .console-output.has-error { border-left: 3px solid var(--danger); }
 
         /* Leaderboard */
         .rank { width: 22px; text-align: right; font-family: var(--mono); font-variant-numeric: tabular-nums; color: var(--muted); flex-shrink: 0; }
@@ -3251,11 +3239,6 @@ class SidebarProvider {
                 <h2 class="section-title">AI feedback</h2>
                 <div class="feedback-box" id="llm-feedback-text"></div>
             </div>
-
-            <div id="console-output-section" class="section" hidden>
-                <h2 class="section-title">Console output</h2>
-                <pre class="console-output" id="console-output-text"></pre>
-            </div>
         </section>
 
         <!-- Live leaderboard -->
@@ -3431,11 +3414,9 @@ class SidebarProvider {
         const snippetToggleBtn = $('snippet-toggle-btn');
         const snippetContainer = $('snippet-container');
 
-        // Feedback & console
+        // Feedback
         const llmFeedbackSection = $('llm-feedback-section');
         const llmFeedbackText = $('llm-feedback-text');
-        const consoleOutputSection = $('console-output-section');
-        const consoleOutputText = $('console-output-text');
 
         // Buttons
         const checkProgressBtn = $('check-progress-btn');
@@ -3960,7 +3941,6 @@ class SidebarProvider {
                     }
 
                     const evalData = message.data.evaluation || {};
-                    const execData = message.data.execution || {};
 
                     // Task feedback and status from the evaluation
                     if (evalData.tasks && Array.isArray(evalData.tasks)) {
@@ -3987,16 +3967,6 @@ class SidebarProvider {
                             <div class="feedback-sub"><span class="eyebrow">Code quality</span>\${esc(evalData.code_quality_feedback || 'No notes.')}</div>
                         \`;
                         show(llmFeedbackSection);
-                    }
-
-                    if (execData && (execData.output || execData.errors)) {
-                        consoleOutputText.textContent = execData.errors
-                            ? \`Compile or runtime error:\\n\${execData.errors}\`
-                            : execData.output || 'Ran with no output.';
-                        consoleOutputText.classList.toggle('has-error', !!execData.errors);
-                        show(consoleOutputSection);
-                    } else {
-                        show(consoleOutputSection, false);
                     }
                     break;
                 }
