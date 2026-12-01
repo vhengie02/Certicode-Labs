@@ -1,5 +1,11 @@
 # Changelog
 
+## 2026-12-01
+
+- VS Code extension 1.11.5 no longer has the "Console output" panel. It only ever showed a code run's output, and code isn't run any more, so it could never appear. Nothing else in the extension changes. `min_version` stays at 1.11.4, so nobody is made to update.
+- The extension's README no longer mentions an execution console, and no longer says Submit compiles and runs the code.
+- The Terms no longer forbid using code runners to attack anything, mine cryptocurrency or reach outside the lab sandbox. There are no code runners any more. What users agreed to is otherwise unchanged, so `terms_version` stays the same.
+
 ## 2026-11-29
 
 - A paste into a lab file with no unsaved changes is now flagged. VS Code can report the pasted text before it marks the file as changed, and the extension ignored every large insert into a file that wasn't marked yet. A paste was therefore missed whenever the file had just been saved, and text inserted by an AI tool was missed the same way. The extension now waits up to a quarter of a second for the file to be marked. A reload from disk never marks it, so a reload is still not reported as a paste. The fix is in VS Code extension 1.11.4, which also carries everything in 1.11.3. `min_version` is now 1.11.4, so students on older builds are told to update; they are not refused.
