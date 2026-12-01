@@ -26,23 +26,36 @@
                 <tr><td>Class records</td><td>Classes you teach or joined, teams, lab attempts, scores, competencies, instructor feedback and certificates.</td></tr>
                 <tr><td>Your work</td><td>Code you submit, code files you add or change in your lab folder during a lab, code run results, and any GitHub repository link you provide.</td></tr>
                 <tr><td>Lab activity</td><td>Typing pace, editor focus changes, idle time, connection status, edit counts, pasted text and large blocks of code that weren't typed, and changes made to lab files outside the editor.</td></tr>
-                <tr><td>Camera</td><td>Whether a face is present, how many faces, low-light results, and the snapshots described in section 3.</td></tr>
+                <tr><td>Camera</td><td>Whether a face is present, how many faces, whether it matches your enrolled face, low-light results, and the pictures described in section 3.</td></tr>
+                <tr><td>Face data (students)</td><td>A fingerprint of your face made from your face scan: 128 numbers, not a picture. Also when you enrolled and when your face last matched, and fingerprints of the scan pictures so a scan can't be sent twice. See <a href="#face-data">section 3</a>.</td></tr>
                 <tr><td>Messages</td><td>Your messages in team lab chat.</td></tr>
                 <tr><td>Technical</td><td>IP address and browser details for your signed-in sessions, plus the cookies listed in our <a href="{{ route('legal.cookies') }}">Cookie Notice</a>.</td></tr>
             </tbody>
         </table>
     </div>
-    <p>Grades and other education records are treated as sensitive information in this policy, and we protect them accordingly. We don't sell personal data, show ads, or use advertising trackers.</p>
+    <p>Grades and other education records are treated as sensitive information in this policy, and we protect them accordingly. Your face fingerprint is biometric data, which the law treats as sensitive personal information: we use it only with your explicit consent and only for the purpose below. We don't sell personal data, show ads, or use advertising trackers.</p>
 
     <h2 id="camera">3. Camera and activity monitoring</h2>
     <p>Before a lab starts, we ask for your consent to monitoring. Then your browser runs a camera check, and it keeps checking while the lab is open.</p>
     <ul>
-        <li><strong>Face detection runs on your device.</strong> It looks for whether a face is present and how many. It does not identify you, and we don't build or store a face template. It doesn't estimate your age, gender or emotions.</li>
+        <li><strong>Face detection runs on your device.</strong> It looks for whether a face is present and how many. It doesn't estimate your age, gender or emotions.</li>
+        <li><strong>Face matching checks it's you.</strong> Before a lab, the check is a short face scan, and our server compares your face with the face you enrolled (see below). During the lab, your browser compares your face with it every few minutes.</li>
         <li><strong>The camera feed isn't recorded.</strong> We don't store video or audio.</li>
-        <li><strong>A passing check isn't kept.</strong> A frame is sent to our server to confirm the check, and it isn't stored.</li>
+        <li><strong>A passing check keeps one picture.</strong> Your instructor can see it, to check it shows you. It is deleted after {{ config('app.snapshot_retention_days') }} days.</li>
         <li><strong>Snapshots are kept when the camera raises a flag.</strong> If no face, several faces, or too little light is detected, a still picture may be saved so your instructor can review it. Pictures from a dim room can include a brightened copy. An attempt keeps up to 60 pictures of each flag type.</li>
     </ul>
     <p>Flags don't change your grade by themselves. They point an instructor to something to review, and instructors can clear them. The camera can make mistakes, so a flag isn't proof of cheating.</p>
+    <h3 id="face-data">Face scan and face data</h3>
+    <p>When you sign up as a student, and before labs if you haven't yet, we ask you to scan your face: turn your head to each side, look at the camera, then blink. This shows the camera sees a live person and not a photo, and records the shape of your face so no one else can take a lab in your place.</p>
+    <ul>
+        <li><strong>What we keep.</strong> A fingerprint of your face: 128 numbers computed from the scan's front-facing pictures. It isn't a picture, and a picture can't be rebuilt from it. We don't keep the scan pictures; we keep only a fingerprint of each picture's file (not of your face) for 90 days, so the same pictures can't be sent again.</li>
+        <li><strong>How it's checked.</strong> The scan pictures go to our server (Vercel), which measures them and throws them away. Before each lab, a new short scan is compared with your enrolled face. During a lab, your browser makes a fingerprint of the face on camera every few minutes and sends only that; if it doesn't match, it sends that picture so the server can check, and a confirmed mismatch is flagged with the picture.</li>
+        <li><strong>Who sees it.</strong> Nobody looks at the fingerprint itself. Your instructor sees whether your face matched, the pictures described above, and flags. If you scan again with a different face, or after deleting your face data, your class instructors are told and your next lab is flagged.</li>
+        <li><strong>How long.</strong> Until you delete it in Settings or delete your account, or {{ \App\Models\FaceEnrollment::RETENTION_MONTHS }} months after you last signed in, whichever comes first. It is stored encrypted.</li>
+        <li><strong>Your choice.</strong> The scan needs your explicit consent, asked on the scan page. You can delete your face data in Settings at any time (not during a lab in progress), and scan again later. Without a face scan, labs can't start.</li>
+        <li><strong>It can be wrong.</strong> Light, glasses or a new look can make a match weaker; a weak match passes with a flag for your instructor, and a mismatch is something to review, not proof of cheating.</li>
+    </ul>
+
     <p>Monitoring also covers the activity listed in section 2. It runs through the Certicode VS Code extension during a lab, and only for your lab session. The extension doesn't watch your computer outside the lab.</p>
 
     <h2 id="purposes">4. Why we use your data, and our legal basis</h2>
@@ -53,6 +66,7 @@
                 <tr><td>Create your account, run classes and labs, send notifications</td><td>Providing the service you signed up for</td></tr>
                 <tr><td>Grade work, give feedback, issue and verify certificates</td><td>Providing the service; your consent for education records</td></tr>
                 <tr><td>Camera checks and lab activity monitoring for academic integrity</td><td>Your consent, given before your first lab</td></tr>
+                <tr><td>Face scan and face matching, to confirm it's you taking a lab</td><td>Your explicit consent, given on the face scan page (face data is sensitive personal information)</td></tr>
                 <tr><td>Compare submissions in a lab to detect copied code</td><td>Legitimate interest in fair assessment; your consent for education records</td></tr>
                 <tr><td>Keep the service secure, prevent abuse, fix problems</td><td>Legitimate interest</td></tr>
                 <tr><td>Meet legal duties</td><td>Legal obligation</td></tr>
@@ -96,7 +110,9 @@
             <thead><tr><th>Data</th><th>Kept for</th></tr></thead>
             <tbody>
                 <tr><td>Connection heartbeats and typing-speed samples</td><td>{{ config('app.telemetry_retention_days') }} days</td></tr>
-                <tr><td>Camera snapshots</td><td>{{ config('app.snapshot_retention_days') }} days, whether or not the flag was reviewed</td></tr>
+                <tr><td>Camera snapshots and camera check pictures</td><td>{{ config('app.snapshot_retention_days') }} days, whether or not the flag was reviewed</td></tr>
+                <tr><td>Face fingerprint</td><td>Until you delete it or your account, or {{ \App\Models\FaceEnrollment::RETENTION_MONTHS }} months after your last sign-in</td></tr>
+                <tr><td>Fingerprints of face scan picture files</td><td>90 days</td></tr>
                 <tr><td>Resolved integrity flags</td><td>{{ config('app.anomaly_retention_days') }} days. Open flags stay until reviewed, without their snapshot after the period above.</td></tr>
                 <tr><td>Account, class records, submitted work, other lab activity and chat</td><td>Until you delete your account or an admin removes it</td></tr>
                 <tr><td>Certificates</td><td>Kept with your name and grades after account deletion so they keep verifying (section 9)</td></tr>
@@ -117,20 +133,21 @@
     </ul>
     <p>You can do much of this yourself in <strong>Settings</strong>:</p>
     <ul>
-        <li><strong>Download my data</strong> gives you a JSON file. Camera snapshots are listed but not included. Email us for a copy of those.</li>
+        <li><strong>Download my data</strong> gives you a JSON file. Camera snapshots are listed but not included. Email us for a copy of those. It says whether and when you enrolled your face, but leaves out the face fingerprint itself, which means nothing outside Certicode.</li>
         <li><strong>Delete account</strong> erases your account, lab work and monitoring data. If you hold a certificate or took a group lab, your sign-in, contact details and monitoring data are erased, and your name and grades stay so certificates keep verifying and teammates keep their group lab.</li>
         <li><strong>Withdraw monitoring consent</strong> applies from your next lab.</li>
+        <li><strong>Delete face data</strong> erases your face fingerprint and your face data consent. Labs won't start until you scan again.</li>
     </ul>
     <p>For anything else, email <a href="mailto:{{ config('legal.contact_email') }}">{{ config('legal.contact_email') }}</a>. We may need to confirm who you are first.</p>
 
     <h2 id="refusing">10. If you don't agree to monitoring</h2>
-    <p>Labs can't start in Certicode without camera and activity monitoring. Saying no won't affect your account, but you won't be able to start labs. If you can't or don't want to use a camera, talk to your instructor or school before the lab about another way to be assessed. That decision is theirs.</p>
+    <p>Labs can't start in Certicode without camera and activity monitoring, and, for students, a face scan. Saying no won't affect your account, but you won't be able to start labs. If you can't or don't want to use a camera, talk to your instructor or school before the lab about another way to be assessed. That decision is theirs.</p>
 
     <h2 id="minors">11. Students under 18</h2>
     <p>You must be 18 or older to sign up on your own. A student under 18 may use Certicode only if their school enrolled them and has consent from their parent or guardian. Schools and instructors are responsible for getting that consent. If you are a parent or guardian and believe a minor is using Certicode without it, email us and we will act on it.</p>
 
     <h2 id="security">12. Security</h2>
-    <p>We encrypt traffic in transit, store passwords as hashes, keep camera snapshots out of public storage, and show them only to the class's instructor and Certicode administrators. No system is perfectly secure. If a breach puts your data at real risk, we will notify you and the National Privacy Commission as the law requires.</p>
+    <p>We encrypt traffic in transit, store passwords as hashes, store face fingerprints encrypted, keep camera snapshots out of public storage, and show them only to the class's instructor and Certicode administrators. No system is perfectly secure. If a breach puts your data at real risk, we will notify you and the National Privacy Commission as the law requires.</p>
 
     <h2 id="changes">13. Changes to this policy</h2>
     <p>If we make a change that affects what you agreed to, we will ask you to accept the new version when you next sign in. The date at the top shows when this version took effect.</p>

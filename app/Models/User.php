@@ -117,7 +117,44 @@ class User extends Authenticatable
             'notify_integrity' => 'boolean',
             'terms_accepted_at' => 'datetime',
             'monitoring_consent_at' => 'datetime',
+            'biometric_consent_at' => 'datetime',
+            'face_enrolled_before' => 'boolean',
+            'last_login_at' => 'datetime',
         ];
+    }
+
+    public function faceEnrollment()
+    {
+        return $this->hasOne(FaceEnrollment::class);
+    }
+
+    /**
+     * The student's enrolled face, if they have one made under the current face data consent.
+     * One made under an older consent doesn't count: the student scans again and agrees to
+     * the current wording (config legal.biometric_version).
+     */
+    public function currentFaceEnrollment(): ?FaceEnrollment
+    {
+        $enrollment = $this->faceEnrollment;
+
+        return $enrollment && $enrollment->consent_version === config('legal.biometric_version')
+            && $enrollment->model === FaceEnrollment::MODEL
+            ? $enrollment
+            : null;
+    }
+
+    /**
+     * Delete the student's face data and their face data consent. The note that they enrolled
+     * once stays (face_enrolled_before): it holds no face data, and a later scan is flagged.
+     */
+    public function deleteFaceData(): void
+    {
+        $this->faceEnrollment()->delete();
+        $this->unsetRelation('faceEnrollment');
+        $this->forceFill([
+            'biometric_consent_at' => null,
+            'biometric_consent_version' => null,
+        ])->save();
     }
 
     /**

@@ -276,7 +276,7 @@ This document outlines the final feature specifications, implementation tasks, a
   - Critical constraint: Detection failure must be completely silent on student's end — NEVER interrupt, pause, warn, or block student's work mid-session.
 - **Constraints & Edge Cases**:
   - Zero external CDN dependencies: self-hosted `face-api.js` (`public/js/` & extension `media/js/`) and local models (`public/models/` & extension `media/models/`).
-  - Minimal model footprint: load only `SsdMobilenetv1` and `TinyFaceDetector`. No landmarks, expressions, age/gender, or recognition descriptors.
+  - Minimal model footprint: presence checks load only `SsdMobilenetv1` and `TinyFaceDetector`. Face scans add `FaceLandmark68Net` and `FaceRecognitionNet` (self-hosted like the rest). No expressions or age/gender.
   - Privacy first: client-side inference in browser/webview sandbox; only flagged failure snapshots are sent to backend.
 
 ### Technical Requirements & Progress
@@ -322,10 +322,21 @@ This document outlines the final feature specifications, implementation tasks, a
 - [x] **Server face count ([`api/face-count.js`](api/face-count.js), [`ServerFaceCount`](app/Support/ServerFaceCount.php))**:
   - A Vercel Node function counts the faces in a passing pre-lab picture with the lab page's models, passes and `countFaces()` (TensorFlow.js on WebAssembly; `tests/js/face-count-server.test.js` holds both to the same code). Laravel sends the picture with `FACE_COUNT_SECRET`; a count other than the browser's 1 passes the check but flags the attempt (`camera_check_mismatch`: medium for no face, high for two or more). A timeout or error passes the check as before, recorded `server_check: unavailable`. Off until `FACE_COUNT_ENABLED=true`.
   - Measured locally on 640x480 JPEGs: under 1 s for the first call of a fresh process (loading included), about 0.4 s warm, 1.3 s when no face is found (every pass runs). About 21 MB bundled.
+- [x] **Face enrollment and face matching ([`FaceScan`](app/Support/FaceScan.php), [`FaceEnrollmentController`](app/Http/Controllers/FaceEnrollmentController.php), [`face-challenge.js`](public/js/face-challenge.js), [`api/face-analyze.js`](api/face-analyze.js))**:
+  - Students scan their face once at `/face-enrollment`: turn the head both ways in an order the server picks, face the front, blink. `EnsureFaceEnrolled` sends every student who never scanned there after sign-in (form, Google and GitHub sign-ups, and accounts made before), except while a lab is in progress; Settings, data download and account deletion stay open. The scan asks for its own face data consent (`legal.biometric_version`).
+  - The server checks the scan, not the browser: a one-time challenge (2 min), pictures never used before (sha256 kept 90 days), each measured by the `api/face-analyze.js` function (face count, head turn, eye openness, 128-number face fingerprint), and judged by `FaceLiveness`: turns in the challenge's order, a front face, a blink (eyes closed, then open again), one person throughout. The fingerprint of the front pictures is stored encrypted in `face_enrollments`; no picture is kept.
+  - The pre-lab check becomes a short scan (one random turn, front, blink) matched with the enrolled face: at most 0.5 passes, up to 0.6 passes with a `face_match_weak` flag, above 0.6 fails and uses up one of the 3 attempts. A resume scans again (`face_mismatch` flag on a mismatch). With the function down, the browser's own measures decide and the attempt gets a `face_check_unverified` flag.
+  - During a lab the page sends the face's fingerprint every 2 minutes (`POST /v1/sessions/{id}/face-match`); on a mismatch it sends the picture, and a mismatch the server confirms raises a high `face_mismatch` flag (medium when the server can't check), which notifies the instructor like other camera flags.
+  - Students can delete their face data or scan again in Settings, not during a lab. A new scan with a different face, or after deleting, notifies the class instructors and flags the next attempt (`face_reenrolled`). Face data goes after 12 months without a sign-in (`certicode:prune-face-enrollments`, daily and in the cron tick), and with the account.
+  - Terms, Privacy Policy (new "Face scan and face data" section), sign-up consent and the lab monitoring notice updated; `terms_version` and `monitoring_version` raised to 2026-11-30.
+  - Off until `FACE_SCAN_ENABLED=true`. Tests: [`FaceEnrollmentTest.php`](tests/Feature/FaceEnrollmentTest.php), [`FaceLivenessTest.php`](tests/Unit/FaceLivenessTest.php), [`face-verify.test.js`](tests/js/face-verify.test.js).
+  - Measured locally on 22 faces cropped from face-api's sample photos: about 0.75 s per 640x480 picture warm, so a scan of 7 pictures takes about 5 s. Different people came within 0.5 in 3 of 210 pairs and within 0.6 in 16.
 - [ ] **Follow-ups**:
+  - Turn on face scans: run the `face_enrollments` migration on Supabase by hand, set `FACE_ANALYZE_URL` (and `FACE_ANALYZE_SECRET`, or reuse `FACE_COUNT_SECRET`) on Vercel, deploy, check `POST /api/face-analyze` answers 401 without the secret, then set `FACE_SCAN_ENABLED=true` and redeploy. Every student is then sent to the scan at their next sign-in.
+  - Try the scan with real webcams: the turn (0.3), front (0.2) and blink (0.8 of open eyes) limits and the match distances come from sample photos, not webcams. Run `FACE_VERIFY_SAMPLES=<folder> npm test` with one person's left, right, front and eyes-closed pictures.
+  - Not stopped by the scan: a live deepfake fed in as a virtual camera, or the student's own scan pictures saved and re-encoded. The in-lab face check is the backstop.
   - Tune face-detection thresholds (0.10–0.20) against real webcams, especially with a real face in a dim room.
   - Server face count: `FACE_COUNT_SECRET`, `FACE_COUNT_URL` and `FACE_COUNT_ENABLED` are set on Vercel (2026-11-17), and `POST /api/face-count` answers 401 without the secret (checked 2026-12-01). Confirm `FACE_COUNT_ENABLED` is `true`, then watch `camera_check_mismatch` flags and `server_check: unavailable` checks for a week; dim rooms may disagree, since the server sees one JPEG and not the live video.
-  - A hand-made request with a real photo of the student still passes: the server count only checks that the picture shows one face. Proving the picture is live needs a challenge in the lab page (turn your head, several frames) that the server can check.
   - After deploying, check on the live site that the face models load and that a lab can't start without passing the camera check.
   - Delete legacy public snapshot files under `storage/app/public/anomalies/` once no longer needed.
 - [x] **Automated Test Coverage ([`TelemetryAndProctoringTest.php`](file:///C:/Users/vheng/PROJECTS/Certicode%20Labs/tests/Feature/TelemetryAndProctoringTest.php))**:
@@ -554,6 +565,23 @@ A multi-agent audit found 93 issues (5 critical, 17 high). All criticals and hig
   - Summary columns: average over every lab (no grade counts as 0), labs passed at the class's lab pass score, and whether that meets the class's passing threshold, by the certificate's rules (a provisional grade doesn't count as passed). On a team lab each student shows their own attempt, which carries the team's grade.
   - `GET /classes/{id}/gradebook/export` streams an .xlsx built with OpenSpout, the library the roster import already uses: grades as numbers, regrades shaded blue and provisional grades yellow with a note, a second "Regrades" sheet, and text starting with "=" kept as text.
   - Class instructor and admins only. Tests: [`ClassGradebookTest.php`](file:///C:/Users/vheng/PROJECTS/Certicode%20Labs/tests/Feature/ClassGradebookTest.php).
+- [ ] **Three warnings, then an anomaly action the instructor picks**:
+  - When the system detects an anomaly, the student gets a warning. After three warnings, the lab's anomaly mode decides what happens next.
+  - **Automatic mode**: the system stops the student's coding session and submits it.
+  - **Manual mode**: the instructor gets an alert and chooses, for that student, to stop the coding session or deduct points.
+  - The instructor sets the mode. Decide whether it is set per lab or per class, which anomaly types count toward the three warnings, and how a point deduction shows next to the AI grade and instructor override (Feature 10).
+  - Note: students are not shown paste flags today (Feature 4, "Student Blindness Enforcement") and mid-session camera checks are silent (Feature 8). Warnings change both rules, so update those specs too.
+- [ ] **Face enrollment at sign-up**:
+  - A new student account must scan the student's face: turn the head side to side, then face the front, then blink. The scan records the student's facial structure so no one else can take the student's place in a lab.
+  - Camera checks in labs then compare the face on camera with the enrolled face, not only count faces. Feature 8 loads no face-recognition models today, so this needs a recognition model and a stored face descriptor per student.
+  - Update the Terms and Conditions, the privacy notice and the sign-up consent: what is stored (biometric data), why, how long it is kept, and how a student can delete it.
+- [x] **Paste detector recorded nothing in a manual test**:
+  - Cause: every lab attempt of that test ran extension 1.11.1 (the `vscode_ping` telemetry says so), and 1.11.1 missed any paste into a file with no unsaved changes. Its one attempt on 1.11.4, a team lab, recorded its paste. No code changed.
+  - In a real VS Code, 1.11.4 flags Ctrl + V, Shift + Insert, right-click Paste and Edit > Paste, into saved and unsaved files, with Auto Save off, after a delay or on focus change. Pasting the same text into the same file again raises no new flag (Suppression Rule A). Win + V pastes the item it puts on the clipboard, so it is checked like Ctrl + V; it was not driven automatically and is left for a manual retest.
+  - Tests: `test_a_reported_paste_shows_on_the_instructor_monitoring_pages` in [`TelemetryAndProctoringTest.php`](file:///C:/Users/vheng/PROJECTS/Certicode%20Labs/tests/Feature/TelemetryAndProctoringTest.php): the flag, pasted code and paste count reach both instructor monitoring views, for solo and team labs.
+- [ ] **Certificate needs every lab**:
+  - In competency-based certification, a student who missed any lab in the class gets no certificate, even with a passing average.
+  - Change the course completion evaluation (Feature 7B) and update its Passing Rule. Decide what counts as missing a lab (no attempt, or no submitted attempt) and whether a lab the instructor reopened for the student still counts.
 
 ---
 
