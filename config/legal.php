@@ -26,17 +26,21 @@ return [
     |
     | Raising terms_version asks every user to accept the Terms and Privacy
     | Policy again. Raising monitoring_version asks every student to agree to
-    | camera and activity monitoring again before their next lab. Raise them
-    | when a change affects what people agreed to, such as a new use of their
-    | data. Fixing a typo doesn't need a new version.
+    | camera and activity monitoring again before their next lab. Raising
+    | biometric_version asks every student to scan their face again and agree
+    | to the face data consent as it then reads. Raise them when a change
+    | affects what people agreed to, such as a new use of their data. Fixing a
+    | typo doesn't need a new version.
     |
     */
 
-    'terms_version' => '2026-11-06',
+    'terms_version' => '2026-11-30',
 
-    'monitoring_version' => '2026-11-06',
+    'monitoring_version' => '2026-11-30',
 
-    'effective_date' => '2026-11-06',
+    'biometric_version' => '2026-11-30',
+
+    'effective_date' => '2026-11-30',
 
     /*
     |--------------------------------------------------------------------------

@@ -21,6 +21,7 @@ class AccountExport
         'role', 'timezone', 'date_style', 'notify_email_channel', 'notify_class', 'notify_module',
         'notify_lab', 'notify_grade', 'notify_certificate', 'notify_integrity', 'created_at',
         'terms_accepted_at', 'terms_version', 'monitoring_consent_at', 'monitoring_consent_version',
+        'biometric_consent_at', 'biometric_consent_version', 'last_login_at',
     ];
 
     private const SESSION_FIELDS = [
@@ -46,6 +47,15 @@ class AccountExport
         ]));
         $this->section('competencies', $this->user->studentCompetencies()->get()->makeHidden(['id', 'user_id']));
         $this->section('notifications', $this->user->notifications()->get(['data', 'read_at', 'created_at']));
+        // The face fingerprint itself stays out: it means nothing outside Certicode, and a
+        // downloaded copy would be biometric data loose on someone's disk
+        $enrollment = $this->user->faceEnrollment;
+        $this->section('face_enrollment', $enrollment ? [
+            'enrolled_at' => $enrollment->enrolled_at,
+            'last_matched_at' => $enrollment->last_matched_at,
+            'consent_version' => $enrollment->consent_version,
+            'face_fingerprint_included' => false,
+        ] : null);
 
         $this->rows('lab_sessions', LabSession::where('user_id', $this->user->id), fn ($session) => $session->only(self::SESSION_FIELDS));
         // Camera check pictures, like flag snapshots, are far too large for this file

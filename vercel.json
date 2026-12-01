@@ -11,7 +11,11 @@
     },
     "api/face-count.js": {
       "maxDuration": 30,
-      "includeFiles": "{public/models/*,node_modules/@tensorflow/tfjs-backend-wasm/dist/*.wasm}"
+      "includeFiles": "{public/models/ssd_mobilenetv1_*,public/models/tiny_face_detector_*,node_modules/@tensorflow/tfjs-backend-wasm/dist/*.wasm}"
+    },
+    "api/face-analyze.js": {
+      "maxDuration": 60,
+      "includeFiles": "{public/models/ssd_mobilenetv1_*,public/models/face_landmark_68_model*,public/models/face_recognition_model*,public/js/face-metrics.js,node_modules/@tensorflow/tfjs-backend-wasm/dist/*.wasm}"
     }
   },
   "crons": [
@@ -41,6 +45,10 @@
     {
       "src": "/api/face-count",
       "dest": "/api/face-count"
+    },
+    {
+      "src": "/api/face-analyze",
+      "dest": "/api/face-analyze"
     },
     {
       "src": "/(.*)",
