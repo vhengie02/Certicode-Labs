@@ -82,6 +82,18 @@ return [
         'timeout' => (float) env('FACE_COUNT_TIMEOUT', 10),
     ],
 
+    // Face enrollment and face matching (App\Support\FaceScan). Off until the face scan
+    // function (api/face-analyze.js) is deployed: with it on, every student must scan their
+    // face at sign-in and lab camera checks compare faces. The function shares the face
+    // count's secret unless FACE_ANALYZE_SECRET is set.
+    'face_scan' => [
+        'enabled' => (bool) env('FACE_SCAN_ENABLED', false),
+        'url' => env('FACE_ANALYZE_URL'),
+        'secret' => env('FACE_ANALYZE_SECRET') ?: env('FACE_COUNT_SECRET'),
+        // Seconds. A scan sends up to 8 pictures at about 0.75 s each, more on a cold start.
+        'timeout' => (float) env('FACE_ANALYZE_TIMEOUT', 25),
+    ],
+
     // Shared typing on group labs: teammates' edits travel between their editors over
     // Supabase Realtime. Both values are public by design (the publishable key, never a
     // secret one). Leave either empty and teammates work in their own copies.

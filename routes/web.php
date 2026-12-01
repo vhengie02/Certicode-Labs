@@ -15,6 +15,7 @@ use App\Http\Controllers\CertificateController;
 use App\Http\Controllers\ClassController;
 use App\Http\Controllers\CronController;
 use App\Http\Controllers\DashboardController;
+use App\Http\Controllers\FaceEnrollmentController;
 use App\Http\Controllers\GradebookController;
 use App\Http\Controllers\InstructorMonitoringController;
 use App\Http\Controllers\LabAttemptController;
@@ -139,8 +140,17 @@ Route::post('/login', [LoginController::class, 'store'])->name('login.store')->m
 
 Route::post('/logout', LogoutController::class)->name('logout')->middleware('auth');
 
-// Protected Routes
+// Face enrollment: where EnsureFaceEnrolled sends a student who has never scanned their face
 Route::middleware(['auth', 'legal.accepted'])->group(function () {
+    Route::get('/face-enrollment', [FaceEnrollmentController::class, 'show'])->name('face-enrollment.show');
+    Route::post('/face-enrollment/challenge', [FaceEnrollmentController::class, 'challenge'])->name('face-enrollment.challenge')->middleware('throttle:20,1');
+    Route::post('/face-enrollment', [FaceEnrollmentController::class, 'store'])->name('face-enrollment.store')->middleware('throttle:10,1');
+    Route::post('/face-enrollment/skip', [FaceEnrollmentController::class, 'skip'])->name('face-enrollment.skip');
+    Route::delete('/face-enrollment', [FaceEnrollmentController::class, 'destroy'])->name('face-enrollment.destroy')->middleware('throttle:5,1');
+});
+
+// Protected Routes
+Route::middleware(['auth', 'legal.accepted', 'face.enrolled'])->group(function () {
     Route::get('/dashboard', [DashboardController::class, 'show'])->name('dashboard');
     Route::get('/dashboard/sections', [DashboardController::class, 'sections'])->name('dashboard.sections');
 
@@ -323,6 +333,7 @@ Route::prefix('v1')->withoutMiddleware([
 ])->group(function () {
     Route::middleware('auth')->group(function () {
         Route::post('/labs/{labId}/verify-camera', [LabSessionController::class, 'verifyCameraLab']);
+        Route::post('/labs/{labId}/face-challenge', [LabSessionController::class, 'faceChallenge'])->middleware('throttle:20,1');
         Route::post('/labs/{labId}/start', [LabSessionController::class, 'startSession']);
         Route::post('/labs/{labId}/open-live', [LabSessionController::class, 'openLive']);
         Route::post('/labs/{labId}/end-live', [LabSessionController::class, 'endLive']);
@@ -331,6 +342,7 @@ Route::prefix('v1')->withoutMiddleware([
 
     Route::middleware(['extension.supported', 'lab.session'])->group(function () {
         Route::post('/sessions/{sessionId}/verify-camera', [LabSessionController::class, 'verifyCamera']);
+        Route::post('/sessions/{sessionId}/face-match', [LabSessionController::class, 'faceMatch'])->middleware('throttle:10,1');
         Route::post('/sessions/{sessionId}/telemetry', [LabSessionController::class, 'submitTelemetry']);
         Route::post('/sessions/{sessionId}/ping', [LabSessionController::class, 'pingSession']);
         Route::post('/sessions/{sessionId}/vscode-disconnect', [LabSessionController::class, 'vscodeDisconnect']);

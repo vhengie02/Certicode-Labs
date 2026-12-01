@@ -1,12 +1,14 @@
 <?php
 
 use App\Models\Anomaly;
+use App\Models\FaceEnrollment;
 use App\Models\Laboratory;
 use App\Models\SchoolClass;
 use App\Models\StudentCompetency;
 use App\Models\TeamDoc;
 use App\Models\TelemetryLog;
 use App\Models\User;
+use App\Support\FaceScan;
 use Illuminate\Foundation\Inspiring;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
@@ -158,6 +160,24 @@ Artisan::command('certicode:prune-team-docs', function () {
     $this->info("Removed the shared document of {$count} team attempt(s) that ended.");
 })->purpose('Remove the shared documents of team attempts nobody has open any more');
 
+Artisan::command('certicode:prune-face-enrollments', function () {
+    $months = FaceEnrollment::RETENTION_MONTHS;
+    $cutoff = now()->subMonths($months);
+
+    // Kept while the student signs in; a student who never signed in since face scans began
+    // counts from when they enrolled
+    $stale = FaceEnrollment::whereHas('user', fn ($q) => $q->where('last_login_at', '<', $cutoff))
+        ->orWhere(fn ($q) => $q->where('enrolled_at', '<', $cutoff)->whereHas('user', fn ($u) => $u->whereNull('last_login_at')))
+        ->with('user')
+        ->get();
+    $stale->each(fn (FaceEnrollment $enrollment) => $enrollment->user->deleteFaceData());
+
+    $frames = DB::table('face_scan_frames')->where('created_at', '<', now()->subDays(FaceScan::FRAME_HASH_DAYS))->delete();
+
+    $this->info("Deleted the face data of {$stale->count()} student(s) with no sign-in for {$months} months, and {$frames} old scan picture fingerprint(s).");
+})->purpose('Delete face data of students who have not signed in for a year, and old scan picture fingerprints');
+
+Schedule::command('certicode:prune-face-enrollments')->daily();
 Schedule::command('certicode:prune-team-docs')->hourly();
 Schedule::command('certicode:close-expired-live-labs')->everyMinute();
 Schedule::command('certicode:auto-conclude-expired-classes')->everyMinute();

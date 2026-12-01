@@ -10,6 +10,7 @@ use App\Http\Controllers\Concerns\AuthorizesClassAccess;
 use App\Http\Controllers\Controller;
 use App\Http\Controllers\LabAttemptController;
 use App\Models\Anomaly;
+use App\Models\FaceEnrollment;
 use App\Models\Group;
 use App\Models\Laboratory;
 use App\Models\LabSession;
@@ -25,6 +26,9 @@ use App\Services\LabTeams;
 use App\Services\LlmEvaluationService;
 use App\Support\CameraCheckFrame;
 use App\Support\ExtensionDownload;
+use App\Support\FaceAnalyzer;
+use App\Support\FaceIdentity;
+use App\Support\FaceScan;
 use App\Support\Realtime;
 use App\Support\ServerFaceCount;
 use App\Support\TeamSync;
@@ -399,7 +403,7 @@ class LabSessionController extends Controller
         }
 
         try {
-            $hadRecentFlag = Anomaly::whereIn('type', ['no_face', 'multiple_faces'])
+            $hadRecentFlag = Anomaly::whereIn('type', ['no_face', 'multiple_faces', 'face_mismatch'])
                 ->whereKeyNot($anomaly->id)
                 ->where('created_at', '>=', now()->subMinutes(self::CAMERA_NOTIFY_QUIET_MINUTES))
                 ->whereHas('labSession', fn ($q) => $q->where('lab_id', $session->lab_id))
@@ -415,7 +419,11 @@ class LabSessionController extends Controller
             }
 
             $studentName = $session->user->name ?? 'A student';
-            $what = $anomaly->type === 'multiple_faces' ? 'more than one face' : 'no face';
+            $what = match ($anomaly->type) {
+                'multiple_faces' => 'more than one face',
+                'face_mismatch' => 'a face that does not match the enrolled one',
+                default => 'no face',
+            };
             $instructor->notify(new CameraFlagNotification(
                 "Camera flag: {$lab->title}",
                 "The camera saw {$what} for {$studentName} in '{$lab->title}'. Open monitoring to review it and any flags that follow.",
@@ -2214,15 +2222,39 @@ class LabSessionController extends Controller
             return $this->cameraBlockedResponse($blockMinutes);
         }
 
-        if ($refusal = $this->cameraFrameRefusal($frame, $request->user() ?? $session->user)) {
+        $student = $request->user() ?? $session->user;
+        if ($refusal = $this->cameraFrameRefusal($frame, $student)) {
             return response()->json(['status' => 'error', 'verified' => false] + $refusal, 422);
+        }
+
+        // An enrolled student resuming a lab scans their face again, matched with the enrolled
+        // one. A student with no enrollment yet (a lab started before face scans) carries on
+        // with the face count: the scan is asked of them before their next lab.
+        $faceMatch = null;
+        $enrollment = FaceScan::appliesTo($student) ? $student->currentFaceEnrollment() : null;
+        if ($enrollment) {
+            $face = $this->checkFaceScan($request, $enrollment, $session->lab_id);
+            if (isset($face['error'])) {
+                if ($face['error'] === 'face_mismatch' && $face['frame']) {
+                    $this->recordCameraAnomaly($session, ['image_base64' => $face['frame']->dataUri()], [
+                        'type' => 'face_mismatch',
+                        'severity' => 'high',
+                        'description' => 'Resuming the lab, the face scan did not match the face enrolled on this account.',
+                    ], ['pre_lab' => true, 'face_match' => $face['face_match']]);
+                }
+
+                return response()->json(['status' => 'error', 'verified' => false, 'error' => $face['error'], 'message' => $face['message']], 422);
+            }
+            $frame = $face['frame'];
+            $faceMatch = $face['face_match'];
         }
 
         // Successfully verified. The picture is kept for the class instructor: the face count
         // is the browser's claim, and the picture is what they can check it against. With the
-        // server count on, a different count flags the attempt (ServerFaceCount).
-        $serverCheck = ServerFaceCount::check($frame, $faceCount);
-        $framePayload = LabAttemptController::cameraFramePayload($frame, $serverCheck);
+        // server count on, a different count flags the attempt (ServerFaceCount). A face scan
+        // counted the faces in all its pictures already.
+        $serverCheck = $faceMatch ? null : ServerFaceCount::check($frame, $faceCount);
+        $framePayload = LabAttemptController::cameraFramePayload($frame, $serverCheck) + ($faceMatch ? ['face_match' => $faceMatch] : []);
         TelemetryLog::create([
             'lab_session_id' => $session->id,
             'event_type' => TelemetryLog::CAMERA_CHECK_EVENT,
@@ -2235,7 +2267,7 @@ class LabSessionController extends Controller
         ]);
         LabAttemptController::flagUnusualCameraCheck($session, $framePayload);
 
-        LabAttemptController::rememberCameraCheck($request, $session->lab_id, $request->boolean('low_light'), $frame, $serverCheck);
+        LabAttemptController::rememberCameraCheck($request, $session->lab_id, $request->boolean('low_light'), $frame, $serverCheck, $faceMatch);
         if ($request->hasSession()) {
             // This attempt already has the picture; the login session needn't carry it too
             $request->session()->forget("camera_verified_lab_{$session->lab_id}.frame");
@@ -2300,6 +2332,31 @@ class LabSessionController extends Controller
             return $this->failedCameraCheckResponse($request, $lab, $refusal['error'], $refusal['message']);
         }
 
+        // With face scans on, a student's check is a live face scan matched with their
+        // enrolled face; its front picture is the one kept, and its own face count stands in
+        // for the server count
+        if (FaceScan::appliesTo($request->user())) {
+            $enrollment = $request->user()->currentFaceEnrollment();
+            if (! $enrollment) {
+                return $this->faceEnrollmentRequiredResponse();
+            }
+
+            $face = $this->checkFaceScan($request, $enrollment, $labId);
+            if (isset($face['error'])) {
+                return $face['counts']
+                    ? $this->failedCameraCheckResponse($request, $lab, $face['error'], $face['message'])
+                    : response()->json(['status' => 'error', 'verified' => false, 'error' => $face['error'], 'message' => $face['message']], 422);
+            }
+
+            LabAttemptController::rememberCameraCheck($request, $labId, $request->boolean('low_light'), $face['frame'], null, $face['face_match']);
+
+            return response()->json([
+                'status' => 'success',
+                'verified' => true,
+                'message' => 'Face scan matched. Workspace unlocked.',
+            ]);
+        }
+
         // The attempt doesn't exist yet: the server count rides along with the picture and
         // flags the attempt when the lab starts (LabAttemptController::recordCameraCheckOn)
         LabAttemptController::rememberCameraCheck($request, $labId, $request->boolean('low_light'), $frame, ServerFaceCount::check($frame, $faceCount));
@@ -2309,6 +2366,130 @@ class LabSessionController extends Controller
             'verified' => true,
             'message' => 'Camera permission and AI presence verified. Workspace unlocked.',
         ]);
+    }
+
+    /**
+     * The face scan for a pre-lab camera check (or a resume): the steps to follow and the
+     * browser's targets. `required: false` when this student's checks don't scan faces.
+     */
+    public function faceChallenge(Request $request, int $labId): JsonResponse
+    {
+        $lab = Laboratory::findOrFail($labId);
+        $this->authorizeLabViewer($lab);
+        $user = $request->user();
+
+        if (! FaceScan::appliesTo($user)) {
+            return response()->json(['required' => false]);
+        }
+        if (! $user->currentFaceEnrollment()) {
+            // A lab started before the student enrolled resumes on the face count (verifyCamera)
+            return $lab->openAttemptOf($user)
+                ? response()->json(['required' => false])
+                : $this->faceEnrollmentRequiredResponse();
+        }
+
+        return response()->json(['required' => true] + FaceScan::issueChallenge($request, FaceScan::labPurpose($labId)));
+    }
+
+    /**
+     * The in-lab face check: every couple of minutes the lab page sends the fingerprint of the
+     * face on camera. When it isn't the enrolled student's, the page sends that picture too,
+     * the face scan function measures it, and a confirmed mismatch flags the attempt.
+     */
+    public function faceMatch(Request $request, int $sessionId): JsonResponse
+    {
+        $session = LabSession::findOrFail($sessionId);
+        $student = $session->user;
+        $enrollment = FaceScan::appliesTo($student) ? $student->currentFaceEnrollment() : null;
+        if ($session->status !== 'in_progress' || ! $enrollment) {
+            return response()->json(['status' => 'skipped']);
+        }
+
+        $descriptor = $request->input('descriptor');
+        if (! FaceIdentity::isDescriptor($descriptor)) {
+            return response()->json(['status' => 'error', 'error' => 'invalid_descriptor'], 422);
+        }
+
+        $browser = FaceScan::match($enrollment, $descriptor);
+        if ($browser['result'] !== FaceIdentity::MISMATCH) {
+            $enrollment->forceFill(['last_matched_at' => now()])->save();
+
+            return response()->json(['status' => 'success', 'match' => true]);
+        }
+
+        $frame = CameraCheckFrame::inspect($request->input('image_base64'));
+        if (! $frame->passes()) {
+            return response()->json(['status' => 'success', 'match' => false, 'send_picture' => true]);
+        }
+
+        $measured = FaceAnalyzer::analyze([$frame]);
+        $faceMatch = ['result' => FaceIdentity::MISMATCH, 'distance' => $browser['distance'], 'server_check' => FaceScan::SERVER_UNAVAILABLE];
+        if ($measured !== null) {
+            $m = $measured[0];
+            // Nobody, or several people, on the server's count: the presence checks cover that
+            if ($m['face_count'] !== 1 || ! $m['descriptor']) {
+                return response()->json(['status' => 'success', 'match' => false, 'flagged' => false]);
+            }
+            $server = FaceScan::match($enrollment, $m['descriptor']);
+            if ($server['result'] !== FaceIdentity::MISMATCH) {
+                return response()->json(['status' => 'success', 'match' => true]);
+            }
+            $faceMatch = $server + ['server_check' => FaceScan::SERVER_VERIFIED];
+        }
+
+        $this->recordCameraAnomaly($session, ['image_base64' => $frame->dataUri()], [
+            'type' => 'face_mismatch',
+            // The browser's word alone is weaker than the server's measure
+            'severity' => $faceMatch['server_check'] === FaceScan::SERVER_VERIFIED ? 'high' : 'medium',
+            'description' => 'During the lab, the face on camera did not match the face enrolled on this account.',
+        ], ['face_match' => $faceMatch]);
+
+        return response()->json(['status' => 'success', 'match' => false, 'flagged' => true]);
+    }
+
+    /**
+     * Run the face scan sent with a pre-lab check and match it with the enrolled face. Either
+     * the kept picture and the match (`frame`, `face_match`), or a refusal (`error`, `message`,
+     * and `counts` when it uses up one of the student's attempts).
+     *
+     * @return array{frame?: CameraCheckFrame|null, face_match?: array<string, mixed>, error?: string, message?: string, counts?: bool}
+     */
+    private function checkFaceScan(Request $request, FaceEnrollment $enrollment, int $labId): array
+    {
+        $scan = FaceScan::verify($request, $enrollment->user, FaceScan::labPurpose($labId), acceptBrowserMeasures: true);
+
+        if ($scan['status'] === FaceScan::EXPIRED) {
+            return ['error' => 'face_scan_expired', 'message' => $scan['message'], 'counts' => false];
+        }
+        if ($scan['status'] !== FaceScan::PASSED) {
+            return ['error' => 'face_scan_'.$scan['status'], 'message' => $scan['message'], 'counts' => true];
+        }
+
+        $faceMatch = FaceScan::match($enrollment, $scan['descriptor']) + ['server_check' => $scan['server_check']];
+        if ($faceMatch['result'] === FaceIdentity::MISMATCH) {
+            return [
+                'error' => 'face_mismatch',
+                'message' => "The face on camera doesn't match the face enrolled on this account. Only the account's student can take this lab.",
+                'counts' => true,
+                'frame' => $scan['front_frame'],
+                'face_match' => $faceMatch,
+            ];
+        }
+
+        $enrollment->forceFill(['last_matched_at' => now()])->save();
+
+        return ['frame' => $scan['front_frame'], 'face_match' => $faceMatch];
+    }
+
+    private function faceEnrollmentRequiredResponse(): JsonResponse
+    {
+        return response()->json([
+            'status' => 'error',
+            'verified' => false,
+            'error' => 'face_enrollment_required',
+            'message' => 'Scan your face before your first lab, so the camera check can tell it is you.',
+            'url' => route('face-enrollment.show'),
+        ], 409);
     }
 
     /** Count a failed pre-lab check, locking the student out when it was their last attempt. */
@@ -2375,6 +2556,8 @@ class LabSessionController extends Controller
                 'multiple_faces' => ['multiple_faces', 'Multiple faces detected.'],
                 'invalid_camera_frame' => ['camera_check_invalid', 'The picture sent was not one the lab page takes from a camera.'],
                 'reused_camera_frame' => ['camera_check_invalid', 'The picture sent was one already used for an earlier check.'],
+                'face_mismatch' => ['face_mismatch', 'The face did not match the face enrolled on this account.'],
+                'face_scan_failed', 'face_scan_invalid' => ['face_scan_failed', 'The face scan did not show a live face turning and blinking.'],
                 default => ['no_face', 'No face detected.'],
             };
             $this->recordCameraAnomaly($session, ['image_base64' => $request->input('image_base64')], [

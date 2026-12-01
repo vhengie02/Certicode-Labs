@@ -517,7 +517,11 @@
                                 <p class="text-sm font-medium text-[#ededed]">Your consent to lab monitoring</p>
                                 <p>To keep labs fair, Certicode monitors you during a lab. If you agree:</p>
                                 <ul class="list-disc pl-4 space-y-1.5">
+                                    @if (\App\Support\FaceScan::appliesTo(auth()->user()))
+                                    <li>Your camera checks that you're present while the lab is open, and that your face matches the face you enrolled. Before the lab you turn your head and blink; the server checks those pictures and compares a fingerprint of your face. No video or audio is recorded.</li>
+                                    @else
                                     <li>Your camera checks that a face is present while the lab is open. This runs on your device, doesn't identify you, and no video or audio is recorded.</li>
+                                    @endif
                                     <li>A snapshot is saved only when the camera raises a flag. It is kept for {{ config('app.snapshot_retention_days') }} days.</li>
                                     <li>VS Code records your typing pace, focus changes, idle time and pasted code during the lab.</li>
                                     <li>Your instructor can see this and your flags. Flags don't change your grade by themselves.</li>
@@ -532,7 +536,7 @@
 
                             <!-- Live Camera Viewport -->
                             <div x-show="status !== 'consent'" class="relative rounded-lg overflow-hidden border border-[#2e2e2e] bg-[#0d0d0d] aspect-video mb-4 flex items-center justify-center">
-                                <video x-ref="videoEl" autoplay playsinline muted class="w-full h-full object-cover"></video>
+                                <video x-ref="videoEl" autoplay playsinline muted class="w-full h-full object-cover scale-x-[-1]"></video>
                                 <canvas x-ref="canvasEl" class="hidden"></canvas>
 
                                 <div x-show="status === 'requesting'" class="absolute inset-0 bg-[#0d0d0d]/90 flex flex-col items-center justify-center p-4 text-center">
@@ -559,6 +563,23 @@
                                         Running AI Face & Presence Verification...
                                     </span>
                                     <span class="text-xs text-[#a3a3a3]" x-text="`Attempt ${Math.min(attempts + 1, maxAttempts)} of ${maxAttempts}`"></span>
+                                </div>
+
+                                <div x-show="status === 'face_scan'" class="absolute bottom-2 left-2 right-2 bg-black/85 backdrop-blur-sm px-3 py-2.5 rounded border border-[#3ecf8e]/40 flex flex-col gap-2" aria-live="polite">
+                                    <div class="h-1 rounded-full bg-white/10 overflow-hidden" aria-hidden="true">
+                                        <div class="h-full bg-[#3ecf8e] transition-[width] duration-300" :style="`width: ${Math.round(faceScanProgress * 100)}%`"></div>
+                                    </div>
+                                    <span class="text-xs font-medium text-white flex items-center gap-2">
+                                        <span x-show="faceScanStep === 'left'" aria-hidden="true">&larr;</span>
+                                        <span x-text="faceScanHint"></span>
+                                        <span x-show="faceScanStep === 'right'" aria-hidden="true">&rarr;</span>
+                                    </span>
+                                </div>
+
+                                <div x-show="status === 'enroll_needed'" class="absolute inset-0 bg-[#0d0d0d]/95 flex flex-col items-center justify-center p-4 text-center">
+                                    <span class="text-xs font-bold text-[#ededed]">Scan your face first</span>
+                                    <span class="text-[11px] text-[#a3a3a3] mt-1.5 max-w-sm leading-relaxed" x-text="errorMessage"></span>
+                                    <a href="{{ route('face-enrollment.show') }}" class="mt-3 px-4 py-2 rounded-lg bg-[#3ecf8e] hover:bg-[#52dba0] text-xs font-semibold text-[#06150e] transition">Scan my face</a>
                                 </div>
 
                                 <div x-show="status === 'failed'" class="absolute bottom-2 left-2 right-2 bg-amber-950/95 border border-amber-500/60 p-2.5 rounded text-[11px] font-mono text-amber-200 flex flex-col gap-2">
@@ -840,6 +861,9 @@
 </div>
 
 <script src="{{ asset('js/face-api.min.js') }}"></script>
+@if (\App\Support\FaceScan::appliesTo(auth()->user()))
+<script>window.FaceChallengeReady = import(@json(asset('js/face-challenge.js')));</script>
+@endif
 <script>
 function preLabCameraGate(labId, initialSessionId) {
     return {
@@ -851,6 +875,17 @@ function preLabCameraGate(labId, initialSessionId) {
         monitoringConsent: @json(! config('legal.enforce') || (bool) auth()->user()?->hasMonitoringConsent()),
         consentSaving: false,
         consentError: '',
+        // Face scans (App\Support\FaceScan): the check is a live scan matched with the
+        // student's enrolled face, and the lab checks the face again every few minutes
+        faceScanRequired: @json(\App\Support\FaceScan::appliesTo(auth()->user())),
+        faceScanStep: null,
+        faceScanHint: '',
+        faceScanProgress: 0,
+        // Every this many in-lab checks (10 s apart) that see one face, the face is matched
+        // too: about every 2 minutes
+        faceMatchEveryChecks: 12,
+        proctorChecks: 0,
+        faceMatchRunning: false,
         stream: null,
         status: 'idle', // 'idle', 'requesting', 'loading_model', 'denied', 'analyzing', 'failed', 'hard_blocked', 'verified'
         errorMessage: '',
@@ -1201,7 +1236,9 @@ function preLabCameraGate(labId, initialSessionId) {
 
             this.faceCount = detectedFaces;
 
-            if (detectedFaces === 1) {
+            if (detectedFaces === 1 && this.faceScanRequired) {
+                await this.runFaceScan(imageBase64);
+            } else if (detectedFaces === 1) {
                 await this.completeVerification(imageBase64, 1, this.lowLightingDetected);
             } else if (detectedFaces > 1) {
                 await this.failCheck(`Multiple faces detected (${detectedFaces}). Only one person is permitted in the webcam frame.`, detectedFaces, imageBase64);
@@ -1267,13 +1304,75 @@ function preLabCameraGate(labId, initialSessionId) {
             return 'Your camera shows a black or blank picture. Uncover it or turn on a light, then retry.';
         },
 
-        async completeVerification(imageBase64, faceCount = 1, isLowLight = false) {
+        // A face is in view: guide the student through the server's face scan (turn, face the
+        // front, blink), then send its pictures with the check. The server matches the face
+        // with the one they enrolled; the first front picture is the one kept.
+        async runFaceScan(imageBase64) {
+            let FaceChallenge;
+            let challenge;
+            try {
+                FaceChallenge = await window.FaceChallengeReady;
+                this.status = 'loading_model';
+                await FaceChallenge.loadModels({ descriptors: true });
+
+                const res = await fetch(`/v1/labs/${labId}/face-challenge`, { method: 'POST', headers: this.cameraCheckHeaders() });
+                const data = await res.json().catch(() => ({}));
+                if (data.error === 'face_enrollment_required') {
+                    this.errorMessage = data.message;
+                    this.status = 'enroll_needed';
+                    return;
+                }
+                if (!res.ok) throw new Error(`HTTP ${res.status}`);
+                // A lab started before this student enrolled resumes on the face count
+                if (data.required === false) {
+                    this.status = 'analyzing';
+                    await this.completeVerification(imageBase64, 1, this.lowLightingDetected);
+                    return;
+                }
+                challenge = data;
+            } catch (e) {
+                // Our failure, not the student's, so it doesn't use up an attempt
+                this.errorMessage = 'The face scan could not start. Check your connection, then retry.';
+                this.status = 'failed';
+                return;
+            }
+
+            this.status = 'face_scan';
+            this.faceScanProgress = 0;
+            let frames;
+            try {
+                frames = await FaceChallenge.runChallenge({
+                    video: this.$refs.videoEl,
+                    challenge,
+                    frontPictures: 2,
+                    withDescriptors: true,
+                    onHint: (hint, step, progress) => {
+                        this.faceScanHint = FaceChallenge.HINTS[hint] ?? '';
+                        this.faceScanStep = step;
+                        this.faceScanProgress = progress;
+                    },
+                });
+            } catch (e) {
+                this.errorMessage = 'The face scan timed out. Retry, and follow each step as it shows.';
+                this.status = 'failed';
+                return;
+            }
+
+            this.status = 'analyzing';
+            const front = frames.find((frame) => frame.step === 'front');
+            await this.completeVerification(front.image_base64, 1, this.lowLightingDetected, {
+                face_scan: { challenge_id: challenge.challenge_id, frames },
+            });
+        },
+
+        async completeVerification(imageBase64, faceCount = 1, isLowLight = false, extra = {}) {
             const headers = this.cameraCheckHeaders();
             const verifyPayload = JSON.stringify({
                 status: 'granted',
                 face_count: faceCount,
                 low_light: isLowLight,
-                image_base64: imageBase64
+                image_base64: imageBase64,
+                ...extra,
             });
 
             const endpoints = this.activeSessionId 
@@ -1294,6 +1393,12 @@ function preLabCameraGate(labId, initialSessionId) {
                     }
                     if (res.status === 423) {
                         this.applyCheckResponse(await res.json());
+                        return;
+                    }
+                    if (res.status === 409) {
+                        const data = await res.json().catch(() => ({}));
+                        this.errorMessage = data.message || 'Scan your face before your first lab.';
+                        this.status = 'enroll_needed';
                         return;
                     }
                     // The server refused the picture itself; say why, and count the attempt it used
@@ -1813,6 +1918,41 @@ function preLabCameraGate(labId, initialSessionId) {
             return 1 + others.length;
         },
 
+        // Every few presence checks, match the face on camera with the enrolled one. Silent, like
+        // the presence checks: a mismatch the server confirms flags the attempt for the
+        // instructor (LabSessionController::faceMatch). Only the fingerprint is sent, and the
+        // picture only when the server asks for it.
+        async maybeMatchFace(video) {
+            if (!this.faceScanRequired || !this.activeSessionId || this.faceMatchRunning) return;
+            this.proctorChecks++;
+            if (this.proctorChecks % this.faceMatchEveryChecks !== 0) return;
+
+            this.faceMatchRunning = true;
+            try {
+                const FaceChallenge = await window.FaceChallengeReady;
+                await FaceChallenge.loadModels({ descriptors: true });
+                const face = await FaceChallenge.liveFace(video);
+                if (face.faceCount !== 1 || !face.descriptor) return;
+
+                const send = async (body) => {
+                    const res = await fetch(`/v1/sessions/${this.activeSessionId}/face-match`, {
+                        method: 'POST',
+                        headers: this.cameraCheckHeaders(),
+                        body: JSON.stringify(body),
+                    });
+                    return res.json();
+                };
+                const reply = await send({ descriptor: face.descriptor });
+                if (reply.send_picture) {
+                    await send({ descriptor: face.descriptor, image_base64: face.image_base64 });
+                }
+            } catch (e) {
+                console.warn('Face match check failed:', e);
+            } finally {
+                this.faceMatchRunning = false;
+            }
+        },
+
         async applyProctorResult(video, detectedFaces, lowLight, blocked = false) {
             this.faceCount = detectedFaces;
             const nowTime = Date.now();
@@ -1823,6 +1963,8 @@ function preLabCameraGate(labId, initialSessionId) {
                 this.absenceCount = 0;
                 this.proctorStatus = 'normal';
                 this.proctorStatusText = lowLight ? 'Present (Low-light mode)' : 'Face Present (Normal)';
+                // Not awaited: the match is slower than a presence check and mustn't hold it up
+                this.maybeMatchFace(video);
             } else if (detectedFaces === 0) {
                 this.absenceCount++;
                 this.proctorStatus = 'absence';

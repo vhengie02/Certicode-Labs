@@ -6,4 +6,7 @@
         <a href="{{ route('legal.privacy') }}" target="_blank" rel="noopener" class="cc-link">Privacy Policy</a>.
     </span>
 </label>
+<p class="mt-2 pl-[26px] text-[12px] leading-relaxed text-[var(--cc-text-faint)]">
+    Students also scan their face once, right after signing in, so lab camera checks can confirm it's them. The scan asks for its own consent. <a href="{{ route('legal.privacy') }}#face-data" target="_blank" rel="noopener" class="cc-link">How we handle face data</a>.
+</p>
 @error('terms') <p class="mt-2 text-[13px] text-red-400">{{ $message }}</p> @enderror
