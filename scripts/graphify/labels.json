@@ -58,6 +58,5 @@
   "tests_feature_searchtest_searchtest": "Search Tests",
   "tests_feature_telemetryandproctoringtest_telemetryandproctoringtest": "Lab Session Chat",
   "tests_testcase_testcase": "Test Base & Plagiarism Tests",
-  "tests_unit_exampletest_exampletest": "Unit Test Example",
-  "tests_unit_sandboxexecutionservicetest_sandboxexecutionservicetest": "Sandbox Code Execution"
+  "tests_unit_exampletest_exampletest": "Unit Test Example"
 }
