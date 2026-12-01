@@ -4,6 +4,7 @@
   "outputDirectory": "public",
   "buildCommand": "npm run build",
   "regions": ["icn1"],
+  "fluid": false,
   "functions": {
     "api/index.php": {
       "runtime": "vercel-php@0.7.3",
@@ -14,7 +15,7 @@
       "includeFiles": "{public/models/ssd_mobilenetv1_*,public/models/tiny_face_detector_*,node_modules/@tensorflow/tfjs-backend-wasm/dist/*.wasm}"
     },
     "api/face-analyze.js": {
-      "maxDuration": 45,
+      "maxDuration": 60,
       "includeFiles": "{public/models/ssd_mobilenetv1_*,public/models/face_landmark_68_model*,public/models/face_recognition_model*,public/js/face-metrics.js,node_modules/@tensorflow/tfjs-backend-wasm/dist/*.wasm}"
     }
   },
