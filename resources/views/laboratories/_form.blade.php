@@ -155,6 +155,28 @@
                 </div>
             </div>
 
+            {{-- What happens after a student's third anomaly warning (AnomalyWarnings) --}}
+            @php $anomalyMode = old('anomaly_mode', $laboratory?->anomaly_mode ?? \App\Models\Laboratory::ANOMALY_MODE_MANUAL); @endphp
+            <fieldset>
+                <legend class="ui-label">After {{ \App\Services\AnomalyWarnings::MAX_WARNINGS }} anomaly warnings</legend>
+                <p class="ui-hint -mt-1 mb-3">A paste from outside the lab, code added without typing, leaving VS Code often, the camera missing the student or seeing someone else, or a long idle spell each give the student a warning, at most one every two minutes.</p>
+                <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
+                    @foreach ([
+                        'manual' => ['Alert me', 'You are alerted and choose, for that student, to stop the attempt or deduct points.'],
+                        'automatic' => ['Stop and submit', 'The attempt is stopped and submitted as it stands, without waiting for you.'],
+                    ] as $value => [$label, $text])
+                        <label class="relative flex cursor-pointer flex-col rounded-xl border p-4 transition-colors has-[:checked]:border-[#3ecf8e] has-[:checked]:bg-[#3ecf8e]/[0.05] border-[#2e2e2e] bg-[#141414] hover:border-[#383838]">
+                            <span class="flex items-center gap-2.5">
+                                <input type="radio" name="anomaly_mode" value="{{ $value }}" @checked($anomalyMode === $value) class="h-4 w-4 border-[#3a3a3a] bg-[#141414] text-[#3ecf8e] focus:ring-[#3ecf8e]/40">
+                                <span class="text-sm font-semibold text-[#ededed]">{{ $label }}</span>
+                            </span>
+                            <span class="mt-2 pl-[1.6rem] text-[13px] leading-relaxed text-[#888888]">{{ $text }}</span>
+                        </label>
+                    @endforeach
+                </div>
+                @error('anomaly_mode') <p class="ui-error">{{ $message }}</p> @enderror
+            </fieldset>
+
             <div class="space-y-5" x-data="{ isGroupLab: {{ \Illuminate\Support\Js::from((bool) old('is_group_lab', $laboratory?->is_group_lab)) }}, teamFormation: {{ \Illuminate\Support\Js::from(old('team_formation', $laboratory?->team_formation ?? 'students')) }} }">
                 <label class="flex cursor-pointer items-start gap-3 rounded-xl border border-[#2e2e2e] bg-[#141414] p-4 hover:border-[#383838] transition-colors">
                     <input id="is_group_lab" name="is_group_lab" type="checkbox" value="1" x-model="isGroupLab" @checked(old('is_group_lab', $laboratory?->is_group_lab))

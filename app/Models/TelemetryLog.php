@@ -27,6 +27,8 @@ class TelemetryLog extends Model
      */
     public const SERVER_EVENTS = [
         'instructor_grade_override',
+        'anomaly_deduction',
+        'anomaly_stop',
         'session_completed',
         'check_progress',
         'code_execution',

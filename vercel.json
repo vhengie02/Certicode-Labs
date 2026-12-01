@@ -31,7 +31,7 @@
     },
     {
       "src": "/downloads/certicode-labs\\.vsix",
-      "headers": { "Content-Disposition": "attachment; filename=\"certicode-labs-1.11.5.vsix\"" },
+      "headers": { "Content-Disposition": "attachment; filename=\"certicode-labs-1.11.6.vsix\"" },
       "continue": true
     },
     {

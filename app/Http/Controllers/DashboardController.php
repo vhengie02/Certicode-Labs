@@ -107,7 +107,7 @@ class DashboardController extends Controller
             ->with('user:id,name', 'group:id,name', 'laboratory:id,title,module_id', 'laboratory.module:id,class_id', 'laboratory.module.schoolClass:id,name')
             ->latest('ended_at')
             ->take(6)
-            ->get(['id', 'lab_id', 'user_id', 'group_id', 'status', 'ended_at', 'performance_score', 'instructor_grade_override']);
+            ->get(['id', 'lab_id', 'user_id', 'group_id', 'status', 'ended_at', 'performance_score', 'instructor_grade_override', 'anomaly_deduction']);
 
         return [
             'setup' => [

@@ -6,6 +6,7 @@ use App\Models\Laboratory;
 use App\Models\LabSession;
 use App\Models\TelemetryLog;
 use App\Models\User;
+use App\Services\AnomalyWarnings;
 use App\Services\CodeSimilarityService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
@@ -337,6 +338,10 @@ class InstructorMonitoringController extends Controller
                     'override_reason' => $s->instructor_override_reason,
                     'overridden_at' => $s->instructor_overridden_at ? $s->instructor_overridden_at->diffForHumans() : null,
                     'overridden_by_name' => $s->overriddenByUser->name ?? null,
+                    'anomaly_warning_count' => (int) $s->anomaly_warning_count,
+                    'needs_anomaly_decision' => $s->needsAnomalyDecision(),
+                    'anomaly_stopped_at' => $s->anomaly_stopped_at?->toIso8601String(),
+                    'anomaly_deduction' => $s->anomaly_deduction,
                     'anomalies' => $s->anomalies->map(function ($a) {
                         return [
                             'id' => $a->id,
@@ -345,6 +350,7 @@ class InstructorMonitoringController extends Controller
                             'description' => $a->description,
                             'metadata' => $a->metadata,
                             'snapshot_url' => $a->snapshot_url,
+                            'warning_number' => $a->warning_number,
                             'created_at' => $a->created_at ? $a->created_at->diffForHumans() : '',
                         ];
                     }),
@@ -471,6 +477,134 @@ class InstructorMonitoringController extends Controller
             // Each teammate is told about their own attempt
             wholeTeam: false,
         );
+    }
+
+    /**
+     * Stop a student's attempt after their anomaly warnings (manual mode) and submit it as it
+     * stands, as End does. Only this student's attempt: teammates keep working.
+     */
+    public function stopForAnomalies(Request $request, int $id)
+    {
+        $this->authorizeInstructor();
+
+        $session = LabSession::with(['user', 'laboratory'])->findOrFail($id);
+        $this->authorizeSessionManager($session);
+
+        if ($session->status !== 'in_progress') {
+            return $this->anomalyActionResponse($request, false, 'This attempt has already ended.', $session, 409);
+        }
+        if (! $session->stopForAnomalies(Auth::id())) {
+            return $this->anomalyActionResponse($request, false, 'A submit is being graded for this attempt. Its grade lands instead.', $session, 409);
+        }
+
+        TelemetryLog::create([
+            'lab_session_id' => $session->id,
+            'event_type' => 'anomaly_stop',
+            'payload' => [
+                'instructor_id' => Auth::id(),
+                'instructor_name' => Auth::user()->name ?? 'Instructor',
+                'warning_count' => $session->anomaly_warning_count,
+                'timestamp' => now()->toIso8601String(),
+            ],
+        ]);
+
+        $labTitle = $session->laboratory->title ?? 'your lab';
+        $session->notifyStudents(
+            "Lab stopped: {$labTitle}",
+            "Your instructor stopped your attempt at '{$labTitle}' after your anomaly warnings. It was submitted as it stood.",
+            wholeTeam: false,
+        );
+
+        return $this->anomalyActionResponse($request, true, 'Attempt stopped and submitted.', $session);
+    }
+
+    /**
+     * Deduct points from a student's grade after their anomaly warnings (manual mode). The
+     * deduction is taken off the AI grade or the instructor's override, whichever counts, and
+     * is kept apart from both. Zero points removes it. Only this student, never the team.
+     */
+    public function deductForAnomalies(Request $request, int $id)
+    {
+        $this->authorizeInstructor();
+
+        $session = LabSession::with(['user', 'laboratory'])->findOrFail($id);
+        $this->authorizeSessionManager($session);
+
+        if ($session->anomaly_limit_reached_at === null && $session->anomaly_deduction === null) {
+            return $this->anomalyActionResponse($request, false, 'Points can be deducted once the student has '.AnomalyWarnings::MAX_WARNINGS.' anomaly warnings.', $session, 409);
+        }
+
+        $validated = $request->validate([
+            'points' => 'required|numeric|min:0|max:100',
+            'reason' => 'nullable|string|max:1000',
+        ]);
+        $points = round((float) $validated['points'], 2);
+        $reason = $validated['reason'] ?? null;
+        $previous = $session->anomaly_deduction;
+
+        $session->update($points > 0 ? [
+            'anomaly_deduction' => $points,
+            'anomaly_deduction_reason' => $reason,
+            'anomaly_deducted_at' => now(),
+            'anomaly_deducted_by' => Auth::id(),
+        ] : [
+            'anomaly_deduction' => null,
+            'anomaly_deduction_reason' => null,
+            'anomaly_deducted_at' => null,
+            'anomaly_deducted_by' => null,
+        ]);
+
+        TelemetryLog::create([
+            'lab_session_id' => $session->id,
+            'event_type' => 'anomaly_deduction',
+            'payload' => [
+                'instructor_id' => Auth::id(),
+                'instructor_name' => Auth::user()->name ?? 'Instructor',
+                'previous_points' => $previous,
+                'points' => $points,
+                'reason' => $reason,
+                'timestamp' => now()->toIso8601String(),
+            ],
+        ]);
+
+        $labTitle = $session->laboratory->title ?? 'your lab';
+        $session->notifyStudents(
+            "Points deducted: {$labTitle}",
+            $points > 0
+                ? 'Your instructor deducted '.self::formatPoints($points)." points from your grade on '{$labTitle}' for anomaly warnings.".($reason ? " Reason: {$reason}" : '')
+                : "Your instructor removed the anomaly deduction from your grade on '{$labTitle}'.",
+            type: 'grade',
+            wholeTeam: false,
+        );
+
+        return $this->anomalyActionResponse($request, true, $points > 0 ? 'Points deducted.' : 'Deduction removed.', $session);
+    }
+
+    private static function formatPoints(float $points): string
+    {
+        return rtrim(rtrim(number_format($points, 2), '0'), '.');
+    }
+
+    private function anomalyActionResponse(Request $request, bool $ok, string $message, LabSession $session, int $status = 200)
+    {
+        if ($request->expectsJson()) {
+            return response()->json([
+                'status' => $ok ? 'success' : 'error',
+                'message' => $message,
+                'session' => [
+                    'id' => $session->id,
+                    'status' => $session->status,
+                    'anomaly_warning_count' => $session->anomaly_warning_count,
+                    'anomaly_stopped_at' => $session->anomaly_stopped_at?->toIso8601String(),
+                    'anomaly_deduction' => $session->anomaly_deduction,
+                    'anomaly_deduction_reason' => $session->anomaly_deduction_reason,
+                    'performance_score' => $session->performance_score,
+                    'effective_score' => $session->effective_score,
+                ],
+            ], $status);
+        }
+
+        return back()->with($ok ? 'success' : 'error', $message);
     }
 
     /**
