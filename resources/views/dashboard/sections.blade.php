@@ -90,7 +90,7 @@
                             </span>
                         </a>
                     @empty
-                        <p class="text-sm text-[#888888] leading-relaxed">None yet. Finish a class above its passing threshold and your certificate appears here.</p>
+                        <p class="text-sm text-[#888888] leading-relaxed">None yet. Submit every lab in a class and pass its threshold, and your certificate appears here.</p>
                     @endforelse
                 </div>
             </section>

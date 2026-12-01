@@ -27,12 +27,18 @@ class CertificateController extends Controller
         if (! $certificate) {
             $progress = $result['progress'];
             $passScore = $class->lab_pass_score ?? SchoolClass::DEFAULT_LAB_PASS_SCORE;
-            $message = "You need {$passScore}% or more on {$result['threshold']}% of this class's labs to claim a certificate. You've passed {$progress['passed']} of {$progress['total']}.";
-            if ($progress['under_review'] > 0) {
-                $message .= " Your instructor still has to review {$progress['under_review']} ".Str::plural('grade', $progress['under_review']).'.';
+            $reasons = [];
+            if ($progress['total'] === 0 || $progress['percent'] < $result['threshold']) {
+                $reasons[] = "You need {$passScore}% or more on {$result['threshold']}% of this class's labs to claim a certificate. You've passed {$progress['passed']} of {$progress['total']}.";
+                if ($progress['under_review'] > 0) {
+                    $reasons[] = "Your instructor still has to review {$progress['under_review']} ".Str::plural('grade', $progress['under_review']).'.';
+                }
+            }
+            if ($progress['missing']) {
+                $reasons[] = 'A certificate needs a submitted attempt on every lab. Not submitted yet: '.implode(', ', $progress['missing']).'.';
             }
 
-            return redirect()->back()->with('error', $message);
+            return redirect()->back()->with('error', implode(' ', $reasons));
         }
 
         if ($result['created']) {

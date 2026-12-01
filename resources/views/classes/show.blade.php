@@ -44,7 +44,7 @@
         {{-- Key facts --}}
         <div class="flex flex-wrap items-center gap-x-6 gap-y-3 text-sm">
             <div><span class="text-[#888888]">Instructor</span> <span class="text-[#ededed]">{{ $class->instructor->name ?? 'Unassigned' }}</span></div>
-            <div><span class="text-[#888888]">Pass mark</span> <span class="text-[#ededed]">{{ $threshold }}% of labs at {{ $labPassScore }}% or more</span></div>
+            <div><span class="text-[#888888]">Pass mark</span> <span class="text-[#ededed]">{{ $threshold }}% of labs at {{ $labPassScore }}% or more, every lab submitted</span></div>
             @if ($class->scheduled_end_date)
                 <div><span class="text-[#888888]">{{ $isEnded ? 'Ended' : 'Ends' }}</span> <span class="text-[#ededed]">{{ \App\Support\DisplayTime::format($class->scheduled_end_date, true) }}</span></div>
             @endif
@@ -98,7 +98,7 @@
                 @php
                     $progress = $class->certificateProgress($user);
                     $certificate = $existingCertificate ?? null;
-                    $canClaim = $progress['total'] > 0 && $progress['percent'] >= $threshold;
+                    $canClaim = $progress['eligible'];
                 @endphp
                 <section class="ui-card ui-card-body" aria-labelledby="progress-heading">
                     <div class="flex items-baseline justify-between">
@@ -106,7 +106,7 @@
                         <span data-count-up class="cc-display text-2xl font-bold tabular-nums text-[#ededed]">{{ $progress['percent'] }}%</span>
                     </div>
                     <x-wake-bar class="mt-4" :value="$progress['percent']" label="Labs passed" :marker="$threshold" marker-title="Pass mark: {{ $threshold }}%" />
-                    <p class="mt-3 text-sm text-[#a3a3a3]">{{ $progress['passed'] }} of {{ $progress['total'] }} labs passed at {{ $labPassScore }}% or more. You need {{ $threshold }}% of labs for a certificate.</p>
+                    <p class="mt-3 text-sm text-[#a3a3a3]">{{ $progress['passed'] }} of {{ $progress['total'] }} labs passed at {{ $labPassScore }}% or more. You need {{ $threshold }}% of labs passed, and every lab submitted, for a certificate.</p>
                     @if ($progress['under_review'] > 0)
                         <p class="mt-1 text-sm text-[#a3a3a3]">{{ $progress['under_review'] }} {{ \Illuminate\Support\Str::plural('grade', $progress['under_review']) }} waiting for your instructor's review.</p>
                     @endif
@@ -121,13 +121,23 @@
                             </form>
                         @else
                             @php $labsNeeded = max(0, (int) ceil($progress['total'] * $threshold / 100) - $progress['passed']); @endphp
-                            <p class="rounded-lg border border-[#2e2e2e] bg-[#141414] px-3.5 py-3 text-sm text-[#888888]">
+                            <div class="space-y-2 rounded-lg border border-[#2e2e2e] bg-[#141414] px-3.5 py-3 text-sm text-[#888888]">
                                 @if ($progress['total'] === 0)
-                                    Certificates unlock once this class has labs.
+                                    <p>Certificates unlock once this class has labs.</p>
                                 @else
-                                    Pass {{ $labsNeeded }} more {{ \Illuminate\Support\Str::plural('lab', $labsNeeded) }} to unlock your certificate.
+                                    @if ($labsNeeded > 0)
+                                        <p>Pass {{ $labsNeeded }} more {{ \Illuminate\Support\Str::plural('lab', $labsNeeded) }} to unlock your certificate.</p>
+                                    @endif
+                                    @if ($progress['missing'])
+                                        <p>Submit every lab to unlock your certificate. Not submitted yet:</p>
+                                        <ul class="list-disc space-y-0.5 pl-5 text-[#a3a3a3]">
+                                            @foreach ($progress['missing'] as $title)
+                                                <li>{{ $title }}</li>
+                                            @endforeach
+                                        </ul>
+                                    @endif
                                 @endif
-                            </p>
+                            </div>
                         @endif
                     </div>
                 </section>
@@ -251,9 +261,9 @@
                 @if ($class->status !== 'completed')
                     <section class="ui-card ui-card-body" aria-labelledby="end-heading">
                         <h2 id="end-heading" class="ui-card-title">End the class</h2>
-                        <p class="ui-card-subtitle">Closes the class and issues certificates to every student at or above {{ $threshold }}%. This can't be undone.</p>
+                        <p class="ui-card-subtitle">Closes the class and issues certificates to every student who submitted every lab and passed {{ $threshold }}% of them. This can't be undone.</p>
                         <form action="{{ route('classes.end', $class->id) }}" method="POST" class="mt-4"
-                              data-confirm-title="End this class now?" data-confirm="Students at or above {{ $threshold }}% get their certificates, and the class closes. This can't be undone." data-confirm-action="End class">
+                              data-confirm-title="End this class now?" data-confirm="Students who submitted every lab and passed {{ $threshold }}% of them get their certificates, and the class closes. This can't be undone." data-confirm-action="End class">
                             @csrf
                             <button type="submit" class="ui-btn ui-btn-danger w-full">End class and issue certificates</button>
                         </form>

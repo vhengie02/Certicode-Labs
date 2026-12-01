@@ -230,8 +230,14 @@ This document outlines the final feature specifications, implementation tasks, a
 #### Part B: Course/Classroom Completion & Certificate Issuance (one-time — end of course)
 - **Trigger**: Instructor manually ends the course, OR a scheduled end date the instructor set in advance is reached — whichever comes first.
 - **Evaluation**: The system evaluates each student's accumulated results across every lab session held during the course.
-- **Passing Rule**: Student must meet an overall completion threshold across required competencies — instructor-configurable per course (e.g., 75%), not fixed platform-wide, and not requiring 100%.
-- **Certification**: Students at or above their course's threshold receive an e-certificate, functioning as a course-completion diploma.
+- **Passing Rule**: Two conditions, both required:
+  1. The student passes a share of the class's labs at or above the course's threshold. The threshold is instructor-configurable per course (e.g., 75%), not fixed platform-wide, and not 100%. A lab is passed when its final grade reaches the class's lab pass score.
+  2. The student has a submitted attempt on every lab in the class. A student who missed any lab gets no certificate, even when the share of labs passed is above the threshold. This applies to every class; there is no setting to turn it off.
+  - A lab counts as submitted when it has a completed attempt, at any grade. A grade still waiting for the instructor's review counts as submitted, but not as passed.
+  - A lab counts as missing when it has no attempt, an attempt that timed out unsubmitted, an attempt still in progress, or an attempt the instructor reopened that the student hasn't submitted again.
+  - A live lab the instructor never opened is not required, since no student could take it. A live lab that was opened is required.
+  - The student's class page, a refused claim and the instructor's gradebook name the missing labs.
+- **Certification**: Students who meet both conditions receive an e-certificate, functioning as a course-completion diploma.
 - **Hard Cutoff**: Hard cutoff: no grace period or resubmission once the course ends — threshold is checked against whatever results exist at that moment.
 - **Config Implication**: Course setup requires two new instructor-facing settings — (1) passing threshold percentage, (2) optional scheduled end date — alongside existing per-lab settings.
 - **Data Implication**: Per-session results must persist and accumulate at the student level for the whole course.
@@ -253,8 +259,9 @@ This document outlines the final feature specifications, implementation tasks, a
 - [x] **Course Completion Evaluation Engine**:
   - Aggregate competencies earned across all completed labs in the course against required competencies.
   - Calculate student course grade / competency attainment percentage against configured threshold.
+  - Require a completed attempt on every lab, skipping live labs never opened: `SchoolClass::labsMissingFor()`, applied by `SchoolClass::certificateProgress()` and the gradebook through `SchoolClass::meetsCertificateRules()`. Tests: [`CertificateEveryLabTest.php`](file:///C:/Users/vheng/PROJECTS/Certicode%20Labs/tests/Feature/CertificateEveryLabTest.php).
 - [x] **Automated E-Certificate Generation**:
-  - Generate `Certificate` record with a random `CERT-` verification code (looked up in the database, not cryptographically signed) and QR code for qualifying students (>= threshold).
+  - Generate `Certificate` record with a random `CERT-` verification code (looked up in the database, not cryptographically signed) and QR code for qualifying students (>= threshold, and every lab submitted).
   - Hard lock: block submissions and modifications once course is ended.
 
 
@@ -564,7 +571,7 @@ A multi-agent audit found 93 issues (5 critical, 17 high). All criticals and hig
   - Tests: [`labFolder.test.ts`](file:///C:/Users/vheng/PROJECTS/Certicode%20Labs/certicode-labs-extension/src/test/labFolder.test.ts).
 - [x] **Class gradebook with Excel export ([`ClassGradebook.php`](file:///C:/Users/vheng/PROJECTS/Certicode%20Labs/app/Support/ClassGradebook.php))**:
   - `GET /classes/{id}/gradebook`, linked from the class page: one row per enrolled student, one column per lab in syllabus order. A lab's grade is the student's best completed attempt by effective score (the instructor's regrade over the AI score); regrades are marked with the AI score, who and why, and grades waiting for review show as provisional. A cell without a grade says "In progress" or "Timed out", or shows "–" for a lab never opened, so it never reads as 0. Each grade opens its attempt.
-  - Summary columns: average over every lab (no grade counts as 0), labs passed at the class's lab pass score, and whether that meets the class's passing threshold, by the certificate's rules (a provisional grade doesn't count as passed). On a team lab each student shows their own attempt, which carries the team's grade.
+  - Summary columns: average over every lab (no grade counts as 0), labs passed at the class's lab pass score, the labs the student hasn't submitted, and whether the student is eligible for the certificate: the class's passing threshold met and every lab submitted, by the certificate's rules (a provisional grade doesn't count as passed). On a team lab each student shows their own attempt, which carries the team's grade.
   - `GET /classes/{id}/gradebook/export` streams an .xlsx built with OpenSpout, the library the roster import already uses: grades as numbers, regrades shaded blue and provisional grades yellow with a note, a second "Regrades" sheet, and text starting with "=" kept as text.
   - Class instructor and admins only. Tests: [`ClassGradebookTest.php`](file:///C:/Users/vheng/PROJECTS/Certicode%20Labs/tests/Feature/ClassGradebookTest.php).
 - [x] **Three warnings, then an anomaly action the instructor picks ([`AnomalyWarnings.php`](file:///C:/Users/vheng/PROJECTS/Certicode%20Labs/app/Services/AnomalyWarnings.php))**:
@@ -583,9 +590,10 @@ A multi-agent audit found 93 issues (5 critical, 17 high). All criticals and hig
   - Cause: every lab attempt of that test ran extension 1.11.1 (the `vscode_ping` telemetry says so), and 1.11.1 missed any paste into a file with no unsaved changes. Its one attempt on 1.11.4, a team lab, recorded its paste. No code changed.
   - In a real VS Code, 1.11.4 flags Ctrl + V, Shift + Insert, right-click Paste and Edit > Paste, into saved and unsaved files, with Auto Save off, after a delay or on focus change. Pasting the same text into the same file again raises no new flag (Suppression Rule A). Win + V pastes the item it puts on the clipboard, so it is checked like Ctrl + V; it was not driven automatically and is left for a manual retest.
   - Tests: `test_a_reported_paste_shows_on_the_instructor_monitoring_pages` in [`TelemetryAndProctoringTest.php`](file:///C:/Users/vheng/PROJECTS/Certicode%20Labs/tests/Feature/TelemetryAndProctoringTest.php): the flag, pasted code and paste count reach both instructor monitoring views, for solo and team labs.
-- [ ] **Certificate needs every lab**:
+- [x] **Certificate needs every lab ([`SchoolClass.php`](file:///C:/Users/vheng/PROJECTS/Certicode%20Labs/app/Models/SchoolClass.php))**:
   - In competency-based certification, a student who missed any lab in the class gets no certificate, even with a passing average.
-  - Change the course completion evaluation (Feature 7B) and update its Passing Rule. Decide what counts as missing a lab (no attempt, or no submitted attempt) and whether a lab the instructor reopened for the student still counts.
+  - Done in the course completion evaluation (Feature 7B), whose Passing Rule now has both conditions. Decided: a completed attempt at any grade counts as submitted; a timed-out, in-progress or reopened-but-not-resubmitted attempt counts as missing; a live lab never opened is skipped; the rule applies to every class, with no setting.
+  - The student's class page, a refused claim and the gradebook (page and Excel export) name the missing labs. Tests: [`CertificateEveryLabTest.php`](file:///C:/Users/vheng/PROJECTS/Certicode%20Labs/tests/Feature/CertificateEveryLabTest.php).
 
 ---
 

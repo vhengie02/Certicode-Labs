@@ -61,7 +61,7 @@
                        class="ui-input pr-9" aria-describedby="threshold-hint" @error('passing_threshold') aria-invalid="true" @enderror>
                 <span class="absolute inset-y-0 right-3 flex items-center text-sm text-[#888888] pointer-events-none" aria-hidden="true">%</span>
             </div>
-            <p id="threshold-hint" class="ui-hint">Share of the class's labs a student must pass to earn a certificate.</p>
+            <p id="threshold-hint" class="ui-hint">Share of the class's labs a student must pass to earn a certificate. Every lab also needs a submitted attempt.</p>
             @error('passing_threshold') <p class="ui-error">{{ $message }}</p> @enderror
         </div>
 

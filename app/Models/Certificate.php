@@ -46,11 +46,12 @@ class Certificate extends Model
     }
 
     /**
-     * Issue a student's certificate for a class if enough labs reach the lab pass score. The one
-     * place certificates are created: ending a class, the scheduled auto-conclude and the
-     * student's claim button all come through here. An existing certificate is returned, not
-     * duplicated, even if the class's rules have since tightened. 'created' says whether this
-     * call made it, so callers notify only once.
+     * Issue a student's certificate for a class if enough labs reach the lab pass score and
+     * every lab has a submitted attempt (SchoolClass::certificateProgress). The one place
+     * certificates are created: ending a class, the scheduled auto-conclude and the student's
+     * claim button all come through here. An existing certificate is returned, not duplicated,
+     * even if the class's rules have since tightened. 'created' says whether this call made it,
+     * so callers notify only once.
      *
      * @return array{certificate: ?Certificate, created: bool, progress: array, threshold: int}
      */
@@ -65,7 +66,7 @@ class Certificate extends Model
             return ['certificate' => $existing] + $result;
         }
 
-        if ($progress['total'] === 0 || $progress['percent'] < $threshold) {
+        if (! $progress['eligible']) {
             return $result;
         }
 
