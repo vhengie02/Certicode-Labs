@@ -172,6 +172,30 @@ class ClassGradebookTest extends TestCase
         $this->assertNull($this->cell($gradebook, $this->alice, $this->labs[2])['score']);
     }
 
+    public function test_a_zero_grade_is_never_shown_as_not_started(): void
+    {
+        // Alice handed in Loops and scored 0; she never opened Arrays
+        $this->attempt($this->alice, $this->labs[0], ['performance_score' => 0]);
+
+        $gradebook = $this->gradebook();
+        $this->assertSame(ClassGradebook::GRADED, $this->cell($gradebook, $this->alice, $this->labs[0])['state']);
+        $this->assertEquals(0, $this->cell($gradebook, $this->alice, $this->labs[0])['score']);
+        $this->assertSame(ClassGradebook::NOT_STARTED, $this->cell($gradebook, $this->alice, $this->labs[1])['state']);
+        $this->assertNull($this->cell($gradebook, $this->alice, $this->labs[1])['score']);
+
+        $this->actingAs($this->instructor)->get(route('classes.gradebook', $this->class->id))
+            ->assertOk()
+            ->assertSeeInOrder(['Alice Able', '0%', 'aria-label="Not started"'], false);
+
+        // In the sheet the 0 is a number and the lab never opened is an empty cell
+        [$sheets] = $this->export();
+        $alice = $sheets['Gradebook'][1];
+        $this->assertIsNumeric($alice[2]);
+        $this->assertEquals(0, $alice[2]);
+        $this->assertNotSame(0, $alice[3]);
+        $this->assertSame('', $alice[3]);
+    }
+
     public function test_a_provisional_grade_shows_but_does_not_count_as_passed(): void
     {
         $this->attempt($this->alice, $this->labs[0], ['performance_score' => 95, 'ai_grade_summary' => ['needs_review' => true]]);
