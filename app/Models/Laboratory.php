@@ -38,7 +38,16 @@ class Laboratory extends Model
         'live_elapsed_seconds',
         'max_attempts',
         'due_at',
+        'anomaly_mode',
     ];
+
+    /** After a student's third anomaly warning the instructor is alerted and decides. */
+    public const ANOMALY_MODE_MANUAL = 'manual';
+
+    /** After a student's third anomaly warning the attempt is stopped and submitted. */
+    public const ANOMALY_MODE_AUTOMATIC = 'automatic';
+
+    public const ANOMALY_MODES = [self::ANOMALY_MODE_MANUAL, self::ANOMALY_MODE_AUTOMATIC];
 
     protected $casts = [
         'max_attempts' => 'integer',
@@ -110,6 +119,11 @@ class Laboratory extends Model
             'tasks_definition' => $this->studentTasks(),
             'starter_files' => $this->getStarterFilesList(),
         ];
+    }
+
+    public function isAutomaticAnomalyMode(): bool
+    {
+        return $this->anomaly_mode === self::ANOMALY_MODE_AUTOMATIC;
     }
 
     /**
@@ -271,15 +285,12 @@ class Laboratory extends Model
         $inProgressSessions = $this->labSessions()->where('status', 'in_progress')->with('user')->get();
         foreach ($inProgressSessions as $session) {
             $session->setRelation('laboratory', $this);
-            $completedCount = is_array($session->completed_tasks) ? count($session->completed_tasks) : 0;
-            $tasksDef = is_array($this->tasks_definition) ? count($this->tasks_definition) : 1;
-            $score = $tasksDef > 0 ? round(($completedCount / $tasksDef) * 100, 2) : 0.0;
 
             $session->update([
                 'status' => 'completed',
                 'ended_at' => $session->ended_at ?: now(),
                 'closed_at' => now(),
-                'performance_score' => $session->performance_score > 0 ? $session->performance_score : $score,
+                'performance_score' => $session->performance_score > 0 ? $session->performance_score : $session->taskShareScore(),
             ]);
 
             // Purge ephemeral chat

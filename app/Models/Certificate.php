@@ -162,7 +162,7 @@ class Certificate extends Model
         $sessions = LabSession::where('user_id', $userId)
             ->whereIn('lab_id', $labIds)
             ->where('status', 'completed')
-            ->get(['id', 'lab_id', 'performance_score', 'instructor_grade_override', 'started_at', 'ended_at']);
+            ->get(['id', 'lab_id', 'performance_score', 'instructor_grade_override', 'anomaly_deduction', 'started_at', 'ended_at']);
 
         $bestByLab = $sessions->groupBy('lab_id')->map(function ($attempts) {
             $best = $attempts->sortByDesc(fn ($s) => $s->effective_score)->first();

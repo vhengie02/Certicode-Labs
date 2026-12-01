@@ -122,7 +122,7 @@ This document outlines the final feature specifications, implementation tasks, a
 - **Suppression Rule A (Internal Move/Restructure)**: IF pasted content matches text that already existed elsewhere in the same file → do NOT flag.
 - **Suppression Rule B (Permitted Collaboration)**: IF pasted content matches recent content from the team chat → do NOT flag.
 - **Flagging Rule**: IF paste is external AND fails both suppression checks AND the inserted text is on the clipboard → flag. The rules are deterministic; no AI reviews a paste.
-- **Flag Visibility**: Instructor only. Never shown to student.
+- **Flag Visibility**: The flag itself (snippet, length, WPM) is instructor only. Since the anomaly warnings (Backlog, November 2026), a flagged paste also gives the student a warning that says only "Code pasted from outside the lab was detected." and which of their three warnings it is.
 - **Flag Scope**: Session-scoped. Does not persist or accumulate across sessions.
 
 ### Technical Requirements & Progress
@@ -141,6 +141,7 @@ This document outlines the final feature specifications, implementation tasks, a
   - Ensure lifecycle is bounded strictly to session duration (flushed/reset across sessions).
 - [x] **Student Blindness Enforcement**:
   - Suppress any indicator of paste flags in the extension sidebar and student dashboard; surface solely on instructor views.
+  - Changed by the anomaly warnings (Backlog, November 2026): the student is told a paste was flagged, with a fixed sentence and the warning count. The snippet, its length and the rest of the flag stay instructor only.
 - [x] **Fewer false paste flags (extension 1.7.1)**:
   - Snippet expansions, quick fixes, completions and reloads from disk no longer count. A large insertion is flagged only when it matches the clipboard (ignoring whitespace) in a document the student edited.
 
@@ -280,7 +281,7 @@ This document outlines the final feature specifications, implementation tasks, a
   - Fixed interval (every 25 seconds) running lightweight `TinyFaceDetector` against background video stream.
   - IF face detected → Take NO action. Zero network traffic, zero backend logging, zero student disruption.
   - IF no face detected (`camera_absence`) → Capture that specific frame as a static JPEG image and send telemetry event to `POST /api/v1/sessions/{id}/telemetry`.
-  - Critical constraint: Detection failure must be completely silent on student's end — NEVER interrupt, pause, warn, or block student's work mid-session.
+  - Critical constraint: Detection failure never pauses or blocks the student's work by itself. Since the anomaly warnings (Backlog, November 2026), a `no_face` or `multiple_faces` flag gives the student a warning ("The camera could not see your face." / "The camera saw more than one person."), and the third warning runs the lab's anomaly mode, which in automatic mode stops and submits the attempt. The picture stays instructor only.
 - **Constraints & Edge Cases**:
   - Zero external CDN dependencies: self-hosted `face-api.js` (`public/js/` & extension `media/js/`) and local models (`public/models/` & extension `media/models/`).
   - Minimal model footprint: presence checks load only `SsdMobilenetv1` and `TinyFaceDetector`. Face scans add `FaceLandmark68Net` and `FaceRecognitionNet` (self-hosted like the rest). No expressions or age/gender.
@@ -298,7 +299,7 @@ This document outlines the final feature specifications, implementation tasks, a
   - Zero network traffic when face is present.
   - Dispatches compressed static JPEG snapshot with `camera_absence` event on face absence.
 - [x] **Silent Student Proctoring & Instructor Telemetry ([`LabSessionController.php`](file:///C:/Users/vheng/PROJECTS/Certicode%20Labs/app/Http/Controllers/Api/LabSessionController.php))**:
-  - Mid-session checks never disrupt or block student coding activity.
+  - Mid-session checks never disrupt or block student coding activity on their own. A camera flag now gives an anomaly warning, and the third one runs the lab's anomaly mode (Backlog, November 2026).
   - Validates snapshots (JPEG/PNG, max 300 KB), keeps them in the anomaly's `metadata.image_base64`, and serves them only to the class instructor via `GET /anomalies/{id}/snapshot`. Broadcasts `AnomalyDetected` with the snapshot URL; the live alert shows a thumbnail.
 - [x] **Camera Flag De-duplication**:
   - A disconnected camera is reported once by the lab page; the server drops repeat camera flags (5 min without a picture, 20 s with one).
@@ -441,6 +442,7 @@ When creating a lab exercise, the instructor selects one of two availability mod
 - **Grade Override Audit Trail**: Instructors can review the submission and override the grade with an optional reason note. Preserves both records side-by-side:
   1. Original AI score (`performance_score`) + `ai_grade_summary` (untouched).
   2. Override fields: `instructor_grade_override`, `instructor_override_reason`, `instructor_overridden_at`, `overridden_by`.
+  3. Anomaly deduction (Backlog, November 2026): `anomaly_deduction`, `anomaly_deduction_reason`, `anomaly_deducted_at`, `anomaly_deducted_by`, kept apart from both. The final grade is the override if set, else the AI score, less the deduction, never below 0 (`getEffectiveScoreAttribute()`, `effectiveGradeSql()`).
 - **Where Displayed**: In the Instructor Live Monitoring Panel ([`session.blade.php`](file:///C:/Users/vheng/PROJECTS/Certicode%20Labs/resources/views/instructor/monitoring/session.blade.php)), accessible via a dedicated "Grade Review & AI Summary" button in each student/team row with a side-by-side audit modal and inline manual override form.
 
 ### Technical Requirements & Progress
@@ -572,19 +574,22 @@ A multi-agent audit found 93 issues (5 critical, 17 high). All criticals and hig
   - Summary columns: average over every lab (no grade counts as 0), labs passed at the class's lab pass score, the labs the student hasn't submitted, and whether the student is eligible for the certificate: the class's passing threshold met and every lab submitted, by the certificate's rules (a provisional grade doesn't count as passed). On a team lab each student shows their own attempt, which carries the team's grade.
   - `GET /classes/{id}/gradebook/export` streams an .xlsx built with OpenSpout, the library the roster import already uses: grades as numbers, regrades shaded blue and provisional grades yellow with a note, a second "Regrades" sheet, and text starting with "=" kept as text.
   - Class instructor and admins only. Tests: [`ClassGradebookTest.php`](file:///C:/Users/vheng/PROJECTS/Certicode%20Labs/tests/Feature/ClassGradebookTest.php).
-- [ ] **Three warnings, then an anomaly action the instructor picks**:
-  - When the system detects an anomaly, the student gets a warning. After three warnings, the lab's anomaly mode decides what happens next.
-  - **Automatic mode**: the system stops the student's coding session and submits it.
-  - **Manual mode**: the instructor gets an alert and chooses, for that student, to stop the coding session or deduct points.
-  - The instructor sets the mode. Decide whether it is set per lab or per class, which anomaly types count toward the three warnings, and how a point deduction shows next to the AI grade and instructor override (Feature 10).
-  - Note: students are not shown paste flags today (Feature 4, "Student Blindness Enforcement") and mid-session camera checks are silent (Feature 8). Warnings change both rules, so update those specs too.
+- [x] **Three warnings, then an anomaly action the instructor picks ([`AnomalyWarnings.php`](file:///C:/Users/vheng/PROJECTS/Certicode%20Labs/app/Services/AnomalyWarnings.php))**:
+  - Each lab has an anomaly mode on its form, `laboratories.anomaly_mode`: **manual** (default, also for existing labs) or **automatic**.
+  - Counted flags: `paste_anomaly`, `large_insert`, `external_file_change`, `excessive_focus_loss`, `excessive_tab_switch`, mid-session `no_face` and `multiple_faces`, `idle_timeout`. Not counted: pre-lab camera checks, `too_dark`, `starter_files_kept`, `low_typing_effort`, `camera_check_*`. A counted flag on an attempt in progress gives the next warning (`anomalies.warning_number`, `lab_sessions.anomaly_warning_count`), at most one every 2 minutes, because a missing face is flagged every 20 seconds. Every flag is still recorded.
+  - The student sees the warning in a VS Code toast and sidebar notice (extension 1.11.6) and on the lab page: a fixed sentence per type, the count and what happens at 3. Never the snippet or the picture.
+  - **Automatic**: the third warning stops the attempt and submits it as it stands, like the instructor's End (Feature 7A): last graded score kept, else the share of tasks done; chat cleared. A submit still grading lands instead.
+  - **Manual**: the third warning notifies the instructor ("Decision needed"). The monitoring roster shows "Decide"; the drawer stops that student's attempt (`POST /instructor/sessions/{id}/anomaly-stop`) or deducts points (`POST /instructor/sessions/{id}/anomaly-deduction`, 0 removes it). Only that student, never the team.
+  - The deduction shows on the Grade tab beside the AI grade and the override, and on the student's results page. Reopening an attempt starts its warnings over and keeps the deduction.
+  - Tests: [`AnomalyWarningsTest.php`](file:///C:/Users/vheng/PROJECTS/Certicode%20Labs/tests/Feature/AnomalyWarningsTest.php), [`anomalyWarnings.test.ts`](file:///C:/Users/vheng/PROJECTS/Certicode%20Labs/certicode-labs-extension/src/test/anomalyWarnings.test.ts).
 - [ ] **Face enrollment at sign-up**:
   - A new student account must scan the student's face: turn the head side to side, then face the front, then blink. The scan records the student's facial structure so no one else can take the student's place in a lab.
   - Camera checks in labs then compare the face on camera with the enrolled face, not only count faces. Feature 8 loads no face-recognition models today, so this needs a recognition model and a stored face descriptor per student.
   - Update the Terms and Conditions, the privacy notice and the sign-up consent: what is stored (biometric data), why, how long it is kept, and how a student can delete it.
-- [ ] **Paste detector recorded nothing in a manual test**:
-  - The user pasted code in a lab and no paste flag was recorded, including a paste with Windows clipboard history (Win + V).
-  - Extension 1.11.4 (PR #37, merged 2026-11-29) fixed pastes into a file with no unsaved changes. Check which extension version the test used, then test again with 1.11.4: Ctrl + V, Win + V, right-click Paste, into a saved file and into an unsaved file. Confirm each paste shows on the instructor's monitoring page.
+- [x] **Paste detector recorded nothing in a manual test**:
+  - Cause: every lab attempt of that test ran extension 1.11.1 (the `vscode_ping` telemetry says so), and 1.11.1 missed any paste into a file with no unsaved changes. Its one attempt on 1.11.4, a team lab, recorded its paste. No code changed.
+  - In a real VS Code, 1.11.4 flags Ctrl + V, Shift + Insert, right-click Paste and Edit > Paste, into saved and unsaved files, with Auto Save off, after a delay or on focus change. Pasting the same text into the same file again raises no new flag (Suppression Rule A). Win + V pastes the item it puts on the clipboard, so it is checked like Ctrl + V; it was not driven automatically and is left for a manual retest.
+  - Tests: `test_a_reported_paste_shows_on_the_instructor_monitoring_pages` in [`TelemetryAndProctoringTest.php`](file:///C:/Users/vheng/PROJECTS/Certicode%20Labs/tests/Feature/TelemetryAndProctoringTest.php): the flag, pasted code and paste count reach both instructor monitoring views, for solo and team labs.
 - [x] **Certificate needs every lab ([`SchoolClass.php`](file:///C:/Users/vheng/PROJECTS/Certicode%20Labs/app/Models/SchoolClass.php))**:
   - In competency-based certification, a student who missed any lab in the class gets no certificate, even with a passing average.
   - Done in the course completion evaluation (Feature 7B), whose Passing Rule now has both conditions. Decided: a completed attempt at any grade counts as submitted; a timed-out, in-progress or reopened-but-not-resubmitted attempt counts as missing; a live lab never opened is skipped; the rule applies to every class, with no setting.

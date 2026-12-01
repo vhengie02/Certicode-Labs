@@ -88,7 +88,7 @@ class ClassGradebook
                     ->select('student_id'))
                 // Only what the grade needs: never the submitted code or telemetry figures
                 ->select(['id', 'lab_id', 'user_id', 'group_id', 'status', 'performance_score', 'ai_grade_summary',
-                    'instructor_grade_override', 'instructor_override_reason', 'instructor_overridden_at', 'overridden_by'])
+                    'instructor_grade_override', 'anomaly_deduction', 'instructor_override_reason', 'instructor_overridden_at', 'overridden_by'])
                 ->with(['group:id,name', 'overriddenByUser:id,name'])
                 ->get()
                 ->groupBy(['user_id', 'lab_id'])

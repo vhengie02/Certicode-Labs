@@ -278,7 +278,7 @@ class SchoolClass extends Model
         $attempts = LabSession::where('user_id', $student->id)
             ->where('status', 'completed')
             ->whereIn('lab_id', $labIds)
-            ->get(['id', 'lab_id', 'performance_score', 'instructor_grade_override', 'ai_grade_summary']);
+            ->get(['id', 'lab_id', 'performance_score', 'instructor_grade_override', 'anomaly_deduction', 'ai_grade_summary']);
 
         $passScore = $this->lab_pass_score ?? self::DEFAULT_LAB_PASS_SCORE;
         $passed = $attempts

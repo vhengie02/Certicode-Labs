@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Services\AnomalyWarnings;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\MassPrunable;
 use Illuminate\Database\Eloquent\Model;
@@ -19,12 +20,22 @@ class Anomaly extends Model
         'resolved',
         'metadata',
         'image_path',
+        'warning_number',
     ];
 
     protected $casts = [
         'resolved' => 'boolean',
         'metadata' => 'array',
+        'warning_number' => 'integer',
     ];
+
+    /**
+     * A new flag may give the student a warning (AnomalyWarnings), wherever it was recorded.
+     */
+    protected static function booted()
+    {
+        static::created(fn (Anomaly $anomaly) => app(AnomalyWarnings::class)->handle($anomaly));
+    }
 
     protected $appends = ['snapshot_url'];
 

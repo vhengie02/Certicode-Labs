@@ -269,6 +269,41 @@ class TelemetryAndProctoringTest extends TestCase
         $this->assertSame($snippet, $log->payload['snippet']);
     }
 
+    /**
+     * A paste the extension reports reaches the instructor: in the live monitoring feed (count
+     * and flag with the pasted code) and on the class monitoring page, for solo and team labs.
+     */
+    public function test_a_reported_paste_shows_on_the_instructor_monitoring_pages()
+    {
+        $this->laboratory->update(['is_group_lab' => true]);
+        $group = Group::create(['lab_id' => $this->laboratory->id, 'name' => 'Team Alpha']);
+        $group->members()->attach([$this->student2->id]);
+        $this->session2->update(['group_id' => $group->id]);
+
+        $solo = "int total = 0;\nfor (int i = 0; i < 10; i++) { total += i; }\n";
+        $team = "int product = 1;\nfor (int i = 1; i < 10; i++) { product *= i; }\n";
+        $this->postPaste($solo, 'Main.java');
+        $this->asExtension($this->session2)->postJson("/api/v1/sessions/{$this->session2->id}/telemetry", [
+            'event_type' => 'paste_anomaly',
+            'payload' => ['pasted_length' => strlen($team), 'snippet' => $team, 'file' => 'Main.java', 'wpm' => 0],
+        ])->assertStatus(200);
+
+        $this->actingAs($this->instructor);
+        $sessions = collect($this->getJson("/laboratories/{$this->laboratory->id}/monitoring/data")->assertOk()->json('sessions'));
+        foreach ([[$this->session1, $solo, false], [$this->session2, $team, true]] as [$session, $snippet, $isTeam]) {
+            $row = $sessions->firstWhere('id', $session->id);
+            $this->assertSame($isTeam, $row['is_team']);
+            $this->assertSame(1, $row['paste_anomaly_count']);
+            $flag = collect($row['anomalies'])->firstWhere('type', 'paste_anomaly');
+            $this->assertNotNull($flag);
+            $this->assertSame($snippet, $flag['metadata']['snippet']);
+        }
+
+        $this->get("/classes/{$this->class->id}/telemetry?lab={$this->laboratory->id}")
+            ->assertOk()
+            ->assertSee('Unusual external code paste detected', false);
+    }
+
     public function test_live_leaderboard_ranks_by_tasks_descending()
     {
         $response = $this->asExtension($this->session1)->getJson("/api/v1/sessions/{$this->session1->id}/leaderboard");

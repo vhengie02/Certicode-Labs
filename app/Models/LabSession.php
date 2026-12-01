@@ -47,6 +47,14 @@ class LabSession extends Model
         'overridden_by',
         'closed_at',
         'last_ping_at',
+        'anomaly_warning_count',
+        'anomaly_limit_reached_at',
+        'anomaly_stopped_at',
+        'anomaly_stopped_by',
+        'anomaly_deduction',
+        'anomaly_deduction_reason',
+        'anomaly_deducted_at',
+        'anomaly_deducted_by',
     ];
 
     protected $casts = [
@@ -68,6 +76,11 @@ class LabSession extends Model
         'keystroke_count' => 'integer',
         'focus_lost_count' => 'integer',
         'paste_anomaly_count' => 'integer',
+        'anomaly_warning_count' => 'integer',
+        'anomaly_limit_reached_at' => 'datetime',
+        'anomaly_stopped_at' => 'datetime',
+        'anomaly_deduction' => 'float',
+        'anomaly_deducted_at' => 'datetime',
     ];
 
     protected $hidden = [
@@ -346,7 +359,7 @@ class LabSession extends Model
      */
     private function changesCompetencyEvidence(): bool
     {
-        if (! $this->wasChanged(['status', 'performance_score', 'instructor_grade_override', 'lab_id', 'user_id'])) {
+        if (! $this->wasChanged(['status', 'performance_score', 'instructor_grade_override', 'anomaly_deduction', 'lab_id', 'user_id'])) {
             return false;
         }
 
@@ -493,22 +506,50 @@ class LabSession extends Model
 
     /**
      * The grade rule in SQL, matching getEffectiveScoreAttribute: the instructor's override if
-     * set, else the AI score. Pass the table name or alias the query uses. Unlike the PHP form,
-     * a session with neither value stays NULL, so avg() and max() skip it.
+     * set, else the AI score, less any anomaly deduction, never below 0. Pass the table name or
+     * alias the query uses. Unlike the PHP form, a session with neither score stays NULL, so
+     * avg() and max() skip it.
      */
     public static function effectiveGradeSql(string $table = 'lab_sessions'): string
     {
-        return "coalesce({$table}.instructor_grade_override, {$table}.performance_score)";
+        $grade = "coalesce({$table}.instructor_grade_override, {$table}.performance_score)";
+        $final = "({$grade} - coalesce({$table}.anomaly_deduction, 0))";
+
+        return "(case when {$grade} is null then null when {$final} < 0 then 0 else {$final} end)";
     }
 
     /**
-     * Determine effective score (instructor override takes precedence over AI score).
+     * The final grade: the instructor's override if set, else the AI score, less any points
+     * the instructor deducted for anomaly warnings, never below 0.
      */
     public function getEffectiveScoreAttribute(): float
+    {
+        return max(0.0, round($this->gradeBeforeDeduction() - (float) ($this->anomaly_deduction ?? 0), 2));
+    }
+
+    /** The override if set, else the AI score: the grade an anomaly deduction is taken from. */
+    public function gradeBeforeDeduction(): float
     {
         return $this->instructor_grade_override !== null
             ? (float) $this->instructor_grade_override
             : (float) ($this->performance_score ?? 0.0);
+    }
+
+    /** The relationship for whoever deducted points for anomaly warnings. */
+    public function anomalyDeductedByUser()
+    {
+        return $this->belongsTo(User::class, 'anomaly_deducted_by');
+    }
+
+    /**
+     * Whether the student reached the warning limit in a manual-mode lab and the instructor
+     * hasn't stopped the attempt or deducted points yet.
+     */
+    public function needsAnomalyDecision(): bool
+    {
+        return $this->anomaly_limit_reached_at !== null
+            && $this->anomaly_stopped_at === null
+            && $this->anomaly_deduction === null;
     }
 
     /**
@@ -772,6 +813,60 @@ class LabSession extends Model
     }
 
     /**
+     * Stop the attempt for anomaly warnings and submit it as it stands, as the instructor's End
+     * does (Feature 7A): no new AI grading, the last graded score kept, else the share of tasks
+     * done. $stoppedBy is the instructor, or null when the lab's automatic mode stopped it. A
+     * submit still grading is left to land instead, as in abandonUnlessGrading. Returns whether
+     * the attempt was stopped.
+     */
+    public function stopForAnomalies(?int $stoppedBy = null): bool
+    {
+        $lock = $this->gradingLock();
+        if (! $lock->get()) {
+            return false;
+        }
+
+        try {
+            $stopped = DB::transaction(function () use ($stoppedBy) {
+                $current = static::whereKey($this->id)->lockForUpdate()->first();
+                if (! $current || $current->status !== 'in_progress') {
+                    return false;
+                }
+
+                $current->setRelation('laboratory', $this->laboratory);
+                $current->update([
+                    'status' => 'completed',
+                    'ended_at' => $current->ended_at ?: now(),
+                    'closed_at' => now(),
+                    'performance_score' => $current->performance_score > 0 ? $current->performance_score : $current->taskShareScore(),
+                    'anomaly_stopped_at' => now(),
+                    'anomaly_stopped_by' => $stoppedBy,
+                ]);
+                $this->setRawAttributes($current->getAttributes(), true);
+
+                return true;
+            });
+        } finally {
+            $lock->release();
+        }
+
+        if ($stopped) {
+            LabSessionChat::where('lab_session_id', $this->id)->delete();
+        }
+
+        return $stopped;
+    }
+
+    /** The share of the lab's tasks done, as a score: what an attempt closed ungraded gets. */
+    public function taskShareScore(): float
+    {
+        $done = is_array($this->completed_tasks) ? count($this->completed_tasks) : 0;
+        $tasks = is_array($this->laboratory?->tasks_definition) ? count($this->laboratory->tasks_definition) : 1;
+
+        return $tasks > 0 ? round(($done / $tasks) * 100, 2) : 0.0;
+    }
+
+    /**
      * Reopen the attempt so the student can work on it and submit again. In an open lab its
      * time limit then counts from the reopen: counted from the first start it has usually run
      * out, and the attempt would time out again at once. Time spent and the leaderboard count
@@ -787,6 +882,11 @@ class LabSession extends Model
             'ended_at' => null,
             'closed_at' => null,
             'last_ping_at' => null,
+            // A reopened attempt starts its anomaly warnings over. The flags and any deduction stay.
+            'anomaly_warning_count' => 0,
+            'anomaly_limit_reached_at' => null,
+            'anomaly_stopped_at' => null,
+            'anomaly_stopped_by' => null,
             ...($this->laboratory?->isLiveLab() ? [] : ['started_at' => now()]),
         ]);
     }
@@ -955,6 +1055,7 @@ class LabSession extends Model
                 'severity' => $anomaly->severity,
                 'description' => $anomaly->description,
                 'image_path' => null,
+                'warning_number' => $anomaly->warning_number,
                 'created_at' => $anomaly->created_at ? $anomaly->created_at->toIso8601String() : now()->toIso8601String(),
                 'user_id' => $this->user_id,
                 'student_name' => $studentName,

@@ -21,6 +21,8 @@ const TRUSTED_BACKENDS_KEY = 'certicode.trustedBackends';
 const STARTER_OWNERS_KEY = 'certicode.starterFileOwners';
 // The connected session, so a window reload can pick it up again. The token lives in SecretStorage.
 const RESUME_SESSION_KEY = 'certicode.resumeSession';
+/** The anomaly warning last shown, so a window reload doesn't show it again. */
+const SHOWN_WARNING_KEY = 'certicode.shownAnomalyWarning';
 const RESUME_TOKEN_SECRET = 'certicode.resumeSessionToken';
 // A reload restarts the extension within seconds; the server waits 12 s before treating VS Code as closed.
 // This must end first, leaving time for the first ping: once the lab page leaves, the camera is off, and
@@ -840,6 +842,34 @@ export class SidebarProvider implements vscode.WebviewViewProvider, vscode.Dispo
     }
 
     /**
+     * Tell the student about a new anomaly warning (three, then the lab's anomaly action). The
+     * server sends the count and a plain sentence, never the flag's details. Each warning is
+     * shown once, keyed by its number and time, so a reopened attempt's new warning 1 still
+     * shows. Not modal: a modal dialog takes OS focus on Windows, which would count as leaving
+     * VS Code and could give the next warning by itself.
+     */
+    showAnomalyWarning(warnings: any) {
+        const latest = warnings?.latest;
+        if (!this._sessionId || !latest || typeof latest.number !== 'number' || typeof latest.message !== 'string') {
+            return;
+        }
+        const key = `${this._sessionId}:${latest.number}:${latest.at ?? ''}`;
+        if (this._globalState.get<string>(SHOWN_WARNING_KEY) === key) {
+            return;
+        }
+        void this._globalState.update(SHOWN_WARNING_KEY, key);
+
+        const max = typeof warnings.max === 'number' ? warnings.max : 3;
+        const next = typeof warnings.next_step === 'string' ? ` ${warnings.next_step}` : '';
+        const text = `CertiCode warning ${latest.number} of ${max}: ${latest.message}${next}`;
+        if (warnings.stopped === true) {
+            void vscode.window.showErrorMessage(text);
+        } else {
+            void vscode.window.showWarningMessage(text);
+        }
+    }
+
+    /**
      * Ask once per session to install the latest build when the server says this one is too old.
      */
     private warnIfOutdated(data: any) {
@@ -915,6 +945,7 @@ export class SidebarProvider implements vscode.WebviewViewProvider, vscode.Dispo
                 const data = JSON.parse(result.body);
                 this._lastSessionData = data;
                 this.warnIfOutdated(data);
+                this.showAnomalyWarning(data.anomaly_warnings);
 
                 // A window reload restarts the count at zero, so carry on from the server's
                 if (typeof data.keystroke_count === 'number') {
@@ -1871,10 +1902,20 @@ export class SidebarProvider implements vscode.WebviewViewProvider, vscode.Dispo
         if (!this._sessionId) { return; }
         try {
             const prefix = API_PREFIX;
-            await this.makeRequest('POST', `${prefix}/sessions/${this._sessionId}/telemetry`, {
+            const result = await this.makeRequest('POST', `${prefix}/sessions/${this._sessionId}/telemetry`, {
                 event_type: eventType,
                 payload: payload
             });
+            // A flag this event raised may have given a warning: say so now, not at the next sync
+            if (result?.status === 200) {
+                try {
+                    const data = JSON.parse(result.body);
+                    this.showAnomalyWarning(data.anomaly_warnings);
+                    if (data.anomaly_warnings?.stopped === true) {
+                        this.syncSessionState();
+                    }
+                } catch { /* an unreadable reply changes nothing */ }
+            }
         } catch (e) {
             console.error('Failed to send telemetry', e);
         }
@@ -3276,6 +3317,11 @@ export class SidebarProvider implements vscode.WebviewViewProvider, vscode.Dispo
                 </div>
             </div>
 
+            <div id="anomaly-warning" class="notice" data-tone="warn" role="status" hidden>
+                <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 2 20h20L12 3z"/><path d="M12 10v4M12 17v.01"/></svg>
+                <div class="notice-body" id="anomaly-warning-text"></div>
+            </div>
+
             <div id="live-lab-alert" class="notice" data-tone="danger" role="alert" hidden>
                 <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
                 <div class="notice-body" id="live-lab-alert-text">Live lab alert</div>
@@ -3476,6 +3522,8 @@ export class SidebarProvider implements vscode.WebviewViewProvider, vscode.Dispo
         const regenerateFilesLink = $('regenerate-files-link');
         const liveLabAlert = $('live-lab-alert');
         const liveLabAlertText = $('live-lab-alert-text');
+        const anomalyWarning = $('anomaly-warning');
+        const anomalyWarningText = $('anomaly-warning-text');
         const appNotice = $('app-notice');
         const appNoticeText = $('app-notice-text');
 
@@ -3529,6 +3577,16 @@ export class SidebarProvider implements vscode.WebviewViewProvider, vscode.Dispo
             show(appNotice);
         }
         $('app-notice-close').addEventListener('click', () => show(appNotice, false));
+
+        // Plain text only: the server's sentence about the student's anomaly warnings
+        function renderAnomalyWarnings(warnings) {
+            if (!anomalyWarning || !anomalyWarningText) return;
+            if (!warnings || !(warnings.count > 0) || !warnings.latest) { show(anomalyWarning, false); return; }
+            anomalyWarning.dataset.tone = warnings.limit_reached ? 'danger' : 'warn';
+            anomalyWarningText.textContent = 'Warning ' + warnings.count + ' of ' + warnings.max + ': '
+                + warnings.latest.message + ' ' + (warnings.next_step || '');
+            show(anomalyWarning);
+        }
 
         function setLiveAlert(tone, text) {
             if (!liveLabAlert || !liveLabAlertText) return;
@@ -4079,6 +4137,7 @@ export class SidebarProvider implements vscode.WebviewViewProvider, vscode.Dispo
             const attemptClosed = session.status !== 'in_progress';
             canTeamSubmit = !session.team || session.team.can_submit === true;
             setActionsLocked(gradingInFlight || attemptClosed || extensionOutdated);
+            renderAnomalyWarnings(session.anomaly_warnings);
 
             // Chat is for teammates, so solo labs have none
             const chatTabBtn = $('tab-chat-btn');
