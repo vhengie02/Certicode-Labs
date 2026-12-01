@@ -572,6 +572,22 @@ A multi-agent audit found 93 issues (5 critical, 17 high). All criticals and hig
   - Summary columns: average over every lab (no grade counts as 0), labs passed at the class's lab pass score, the labs the student hasn't submitted, and whether the student is eligible for the certificate: the class's passing threshold met and every lab submitted, by the certificate's rules (a provisional grade doesn't count as passed). On a team lab each student shows their own attempt, which carries the team's grade.
   - `GET /classes/{id}/gradebook/export` streams an .xlsx built with OpenSpout, the library the roster import already uses: grades as numbers, regrades shaded blue and provisional grades yellow with a note, a second "Regrades" sheet, and text starting with "=" kept as text.
   - Class instructor and admins only. Tests: [`ClassGradebookTest.php`](file:///C:/Users/vheng/PROJECTS/Certicode%20Labs/tests/Feature/ClassGradebookTest.php).
+- [ ] **Three warnings, then an anomaly action the instructor picks**:
+  - When the system detects an anomaly, the student gets a warning. After three warnings, the lab's anomaly mode decides what happens next.
+  - **Automatic mode**: the system stops the student's coding session and submits it.
+  - **Manual mode**: the instructor gets an alert and chooses, for that student, to stop the coding session or deduct points.
+  - The instructor sets the mode. Decide whether it is set per lab or per class, which anomaly types count toward the three warnings, and how a point deduction shows next to the AI grade and instructor override (Feature 10).
+  - Note: students are not shown paste flags today (Feature 4, "Student Blindness Enforcement") and mid-session camera checks are silent (Feature 8). Warnings change both rules, so update those specs too.
+- [ ] **Face enrollment at sign-up**:
+  - A new student account must scan the student's face: turn the head side to side, then face the front, then blink. The scan records the student's facial structure so no one else can take the student's place in a lab.
+  - Camera checks in labs then compare the face on camera with the enrolled face, not only count faces. Feature 8 loads no face-recognition models today, so this needs a recognition model and a stored face descriptor per student.
+  - Update the Terms and Conditions, the privacy notice and the sign-up consent: what is stored (biometric data), why, how long it is kept, and how a student can delete it.
+- [ ] **Paste detector recorded nothing in a manual test**:
+  - The user pasted code in a lab and no paste flag was recorded, including a paste with Windows clipboard history (Win + V).
+  - Extension 1.11.4 (PR #37, merged 2026-11-29) fixed pastes into a file with no unsaved changes. Check which extension version the test used, then test again with 1.11.4: Ctrl + V, Win + V, right-click Paste, into a saved file and into an unsaved file. Confirm each paste shows on the instructor's monitoring page.
+- [ ] **Certificate needs every lab**:
+  - In competency-based certification, a student who missed any lab in the class gets no certificate, even with a passing average.
+  - Change the course completion evaluation (Feature 7B) and update its Passing Rule. Decide what counts as missing a lab (no attempt, or no submitted attempt) and whether a lab the instructor reopened for the student still counts.
 
 ---
 
