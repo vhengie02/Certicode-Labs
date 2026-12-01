@@ -1,5 +1,11 @@
 # Changelog
 
+## 2026-12-01
+
+- VS Code extension 1.11.5 no longer has the "Console output" panel. It only ever showed a code run's output, and code isn't run any more, so it could never appear. Nothing else in the extension changes. `min_version` stays at 1.11.4, so nobody is made to update.
+- The extension's README no longer mentions an execution console, and no longer says Submit compiles and runs the code.
+- The Terms no longer forbid using code runners to attack anything, mine cryptocurrency or reach outside the lab sandbox. There are no code runners any more. What users agreed to is otherwise unchanged, so `terms_version` stays the same.
+
 ## 2026-11-30
 
 - Students now scan their face once, so the lab camera check can tell that the person at the camera is the account's student. The scan asks them to turn their head to each side, in an order the server picks, then look at the camera and blink. Every student who has never scanned is sent to the scan after signing in, whether they signed up with the form, Google or GitHub or had an account before. Settings, the data download and account deletion stay open without a scan, and a lab already in progress carries on. The scan asks for its own consent to keep face data.

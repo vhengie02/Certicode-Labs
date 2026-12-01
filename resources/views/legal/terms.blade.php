@@ -41,7 +41,6 @@
         <li>tamper with, fake or block monitoring, grading or telemetry</li>
         <li>scan anyone's face but your own, or fake a face scan with a photo, a video or a virtual camera</li>
         <li>break into accounts or systems, or test them for weaknesses without our written permission</li>
-        <li>use code runners to attack anything, mine cryptocurrency or reach outside the lab sandbox</li>
         <li>overload the service, or scrape it</li>
         <li>upload malware, or content that is illegal, hateful or harassing</li>
         <li>share another student's work, personal data or snapshots outside the class</li>
