@@ -20,6 +20,8 @@
     $team = $session->group;
     $grade = $session->effective_score;
     $overridden = $session->isGradeOverridden();
+    $deduction = $session->anomaly_deduction;
+    $maxWarnings = \App\Services\AnomalyWarnings::MAX_WARNINGS;
     $provisional = $session->needsGradeReview();
     $timedOut = $session->status === 'abandoned';
     $isCounting = $counting && $counting->id === $session->id;
@@ -51,7 +53,7 @@
     <section class="ui-card ui-card-body" aria-labelledby="grade-heading">
         <div class="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-5">
             <div>
-                <h2 id="grade-heading" class="ui-eyebrow">{{ $overridden ? 'Final grade' : ($graded ? 'Grade' : 'Not graded') }}</h2>
+                <h2 id="grade-heading" class="ui-eyebrow">{{ $overridden || $deduction !== null ? 'Final grade' : ($graded ? 'Grade' : 'Not graded') }}</h2>
                 @if ($graded)
                     <p data-count-up class="cc-display mt-2 text-5xl font-bold tabular-nums {{ $isCounting ? 'text-[#3ecf8e]' : 'text-[#ededed]' }}">{{ $fmt($grade) }}%</p>
                 @else
@@ -62,6 +64,12 @@
                         <span class="ui-badge ui-badge-brand">{{ $confirmed ? 'Reviewed by instructor' : 'Regraded by instructor' }}</span>
                     @elseif ($provisional)
                         <span class="ui-badge ui-badge-warn">Provisional</span>
+                    @endif
+                    @if ($session->anomaly_stopped_at)
+                        <span class="ui-badge ui-badge-danger">Stopped after {{ $maxWarnings }} warnings</span>
+                    @endif
+                    @if ($deduction !== null)
+                        <span class="ui-badge ui-badge-danger">&minus;{{ $fmt($deduction) }} points</span>
                     @endif
                     @if ($timedOut)
                         <span class="ui-badge ui-badge-danger">Timed out</span>
@@ -92,6 +100,17 @@
 
         {{-- Why the grade stands where it does --}}
         <div class="mt-5 space-y-2 text-sm text-[#a3a3a3]">
+            @if ($session->anomaly_stopped_at)
+                <p>This attempt was stopped after {{ $maxWarnings }} anomaly warnings and submitted as it stood.</p>
+            @endif
+            @if ($deduction !== null)
+                <p>
+                    Your instructor deducted {{ $fmt($deduction) }} points for anomaly warnings, from {{ $fmt($session->gradeBeforeDeduction()) }}%.
+                    @if (filled($session->anomaly_deduction_reason))
+                        Reason: {{ $session->anomaly_deduction_reason }}
+                    @endif
+                </p>
+            @endif
             @if ($timedOut)
                 <p>This attempt timed out before it was submitted, so it doesn't count toward the lab grade.</p>
             @elseif ($session->status === 'completed' && ! $submitted && ! $overridden)
@@ -309,6 +328,9 @@
                                         <span class="block text-sm font-semibold tabular-nums {{ $counting && $attempt->id === $counting->id ? 'text-[#3ecf8e]' : 'text-[#ededed]' }}">{{ $fmt($attempt->effective_score) }}%</span>
                                         @if ($attempt->instructor_grade_override !== null)
                                             <span class="block text-[10px] text-[#888888]">regraded</span>
+                                        @endif
+                                        @if ($attempt->anomaly_deduction !== null)
+                                            <span class="block text-[10px] text-red-300">&minus;{{ $fmt($attempt->anomaly_deduction) }} points</span>
                                         @endif
                                     @endif
                                 </span>

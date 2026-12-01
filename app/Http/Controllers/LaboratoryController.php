@@ -13,6 +13,7 @@ use App\Support\DisplayTime;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
+use Illuminate\Validation\Rule;
 
 class LaboratoryController extends Controller
 {
@@ -59,6 +60,7 @@ class LaboratoryController extends Controller
             'is_group_lab' => 'boolean',
             ...$this->teamRules(),
             'availability_mode' => 'nullable|in:open,live',
+            'anomaly_mode' => ['nullable', Rule::in(Laboratory::ANOMALY_MODES)],
             'due_at' => 'nullable|date',
             'live_duration_minutes' => 'nullable|integer|min:1|max:600',
             'module_id' => 'required|exists:modules,id',
@@ -127,6 +129,7 @@ class LaboratoryController extends Controller
             'availability_mode' => $availabilityMode,
             'live_duration_minutes' => $availabilityMode === 'live' ? $liveDuration : null,
             'live_status' => $availabilityMode === 'live' ? 'not_started' : 'active',
+            'anomaly_mode' => $validated['anomaly_mode'] ?? Laboratory::ANOMALY_MODE_MANUAL,
             'module_id' => $validated['module_id'],
             'tasks_definition' => $tasksDefinition,
             'rubric' => $validated['rubric'] ?? null,
@@ -185,7 +188,7 @@ class LaboratoryController extends Controller
                     ->orWhereIn('group_id', $user->groups()->select('groups.id')))
                 ->where('status', '!=', 'in_progress')
                 ->orderByDesc('id')
-                ->get(['id', 'lab_id', 'user_id', 'group_id', 'status', 'performance_score', 'instructor_grade_override', 'started_at', 'ended_at']);
+                ->get(['id', 'lab_id', 'user_id', 'group_id', 'status', 'performance_score', 'instructor_grade_override', 'anomaly_deduction', 'started_at', 'ended_at']);
             // Attempt N counts every attempt the student started, as the attempt limit does
             $attemptNumbers = $laboratory->labSessions()->where('user_id', $user->id)
                 ->orderBy('id')->pluck('id')->flip()->map(fn ($index) => $index + 1);
@@ -229,6 +232,7 @@ class LaboratoryController extends Controller
             'is_group_lab' => 'boolean',
             ...$this->teamRules(),
             'availability_mode' => 'nullable|in:open,live',
+            'anomaly_mode' => ['nullable', Rule::in(Laboratory::ANOMALY_MODES)],
             'due_at' => 'nullable|date',
             'live_duration_minutes' => 'nullable|integer|min:1|max:600',
             'module_id' => 'required|exists:modules,id',
@@ -297,6 +301,7 @@ class LaboratoryController extends Controller
             ...$this->teamSettings($validated),
             'availability_mode' => $availabilityMode,
             'live_duration_minutes' => $availabilityMode === 'live' ? $liveDuration : null,
+            'anomaly_mode' => $validated['anomaly_mode'] ?? $laboratory->anomaly_mode ?? Laboratory::ANOMALY_MODE_MANUAL,
             'module_id' => $validated['module_id'],
             'tasks_definition' => $tasksDefinition,
             // A request without the field keeps the saved rubric; the form sends it empty to clear it

@@ -216,7 +216,7 @@
                 'attempt' => $attemptNumbers[$s->id]['number'] ?? 1,
                 'state' => $state,
                 // Higher means look sooner: open flags first, then students who dropped off, then warning counts
-                'attention' => $openFlags * 3 + (in_array($state, ['idle', 'offline'], true) ? 2 : 0)
+                'attention' => ($s->needsAnomalyDecision() ? 10 : 0) + $openFlags * 3 + (in_array($state, ['idle', 'offline'], true) ? 2 : 0)
                     + (($s->focus_lost_count ?? 0) > 2 ? 1 : 0) + (($s->paste_anomaly_count ?? 0) > 0 ? 1 : 0),
                 'progress' => $taskTotal > 0 ? $done / $taskTotal : 0,
                 'wpm' => (int) ($s->wpm ?? 0),
@@ -259,8 +259,18 @@
                 'instructor_overridden_at' => $s->instructor_overridden_at?->diffForHumans(),
                 'overridden_by_name' => $s->overriddenByUser->name ?? null,
                 'ai_grade_summary' => $s->ai_grade_summary,
+                // Anomaly warnings (AnomalyWarnings): count, the instructor's decision, any deduction
+                'warning_count' => (int) $s->anomaly_warning_count,
+                'needs_anomaly_decision' => $s->needsAnomalyDecision(),
+                'anomaly_limit_reached' => $s->anomaly_limit_reached_at !== null,
+                'anomaly_stopped_at' => \App\Support\DisplayTime::in($s->anomaly_stopped_at)?->format('M j, H:i'),
+                'anomaly_stopped_by_system' => $s->anomaly_stopped_at !== null && $s->anomaly_stopped_by === null,
+                'grade_before_deduction' => $s->gradeBeforeDeduction(),
+                'anomaly_deduction' => $s->anomaly_deduction,
+                'anomaly_deduction_reason' => $s->anomaly_deduction_reason,
             ]];
         });
+        $maxWarnings = \App\Services\AnomalyWarnings::MAX_WARNINGS;
         $filters = ['all' => 'All', 'attention' => 'Needs attention', 'active' => 'Active', 'idle' => 'Idle', 'offline' => 'Offline', 'completed' => 'Submitted'];
         // By team: one heading per team (teams in name order), then one for attempts with no team
         $teamHeadings = [];
@@ -427,6 +437,14 @@
                             <div class="flex items-center justify-end xl:justify-start gap-2 text-sm {{ $stateStyles['text'] }}" title="{{ ['active' => 'Heartbeat in the last 75 seconds', 'idle' => 'No heartbeat for over a minute', 'offline' => 'No heartbeat for over 5 minutes', 'completed' => 'Finished and graded', 'abandoned' => 'Ran out of time without submitting'][$state] ?? '' }}">
                                 <span class="w-2 h-2 rounded-full shrink-0 {{ $stateStyles['dot'] }} {{ $state === 'active' ? 'animate-pulse motion-reduce:animate-none' : '' }}" aria-hidden="true"></span>
                                 {{ $stateLabels[$state] ?? ucfirst($state) }}
+                                @if($session->needsAnomalyDecision())
+                                    <button type="button" @click="openStudent({{ $session->id }}, 'overview')"
+                                            class="inline-flex items-center h-5 px-1.5 rounded-md text-[11px] font-medium bg-red-500/10 text-red-300 border border-red-500/30 hover:bg-red-500/15"
+                                            title="{{ $maxWarnings }}/{{ $maxWarnings }} warnings: stop the attempt or deduct points">Decide</button>
+                                @elseif($session->anomaly_stopped_at)
+                                    <span class="inline-flex items-center h-5 px-1.5 rounded-md text-[11px] font-medium bg-red-500/10 text-red-300 border border-red-500/30"
+                                          title="Stopped and submitted after {{ $maxWarnings }} anomaly warnings">Stopped</span>
+                                @endif
                                 @if(isset($outdatedExtensions[$session->id]))
                                     <span class="inline-flex items-center h-5 px-1.5 rounded-md text-[11px] font-medium bg-amber-400/10 text-amber-200 border border-amber-400/30"
                                           title="VS Code extension {{ $outdatedExtensions[$session->id] !== '' ? 'v'.$outdatedExtensions[$session->id] : '(version not reported)' }} is older than the minimum, v{{ $extensionMinVersion }}">Old ext</span>
@@ -474,6 +492,10 @@
                                         None
                                     @endif
                                 </button>
+                                @if($session->anomaly_warning_count > 0)
+                                    <p class="mt-1 text-[11px] tabular-nums {{ $session->anomaly_warning_count >= $maxWarnings ? 'text-red-300' : 'text-amber-300' }}"
+                                       title="Anomaly warnings the student was given">{{ $session->anomaly_warning_count }}/{{ $maxWarnings }} warnings</p>
+                                @endif
                             </div>
 
                             {{-- Grade --}}
@@ -768,6 +790,39 @@
                     <div class="flex-1 min-h-0 overflow-y-auto p-5">
                         {{-- Overview --}}
                         <div x-show="drawerTab === 'overview'" class="space-y-5">
+                            {{-- Anomaly warnings and, in manual mode at the limit, the instructor's decision --}}
+                            <section x-show="student.warning_count > 0 || student.anomaly_deduction !== null" aria-labelledby="warnings-heading"
+                                     class="rounded-xl border p-4 space-y-3" :class="student.needs_anomaly_decision ? 'border-red-500/30 bg-red-500/[0.04]' : 'border-[#2e2e2e] bg-[#0f0f0f]'">
+                                <div class="flex items-baseline justify-between gap-3">
+                                    <h4 id="warnings-heading" class="text-sm font-medium text-[#ededed]">Anomaly warnings</h4>
+                                    <span class="text-sm tabular-nums" :class="student.warning_count >= maxWarnings ? 'text-red-300' : 'text-amber-300'" x-text="student.warning_count + '/' + maxWarnings"></span>
+                                </div>
+                                <p class="text-xs text-[#a3a3a3]" x-text="warningStatus(student)"></p>
+                                <template x-if="student.anomaly_limit_reached || student.anomaly_deduction !== null">
+                                    <div class="space-y-3">
+                                        <button type="button" x-show="student.status === 'in_progress' && !anomalyMode.automatic" @click="stopForAnomalies()" :disabled="anomalyBusy"
+                                                class="h-9 px-4 rounded-lg border border-red-500/40 text-sm font-medium text-red-300 hover:bg-red-500/10 transition-[color,background-color,border-color,scale] active:scale-[0.97] disabled:opacity-50">Stop and submit the attempt</button>
+                                        <form @submit.prevent="deductForAnomalies()" class="grid grid-cols-[6.5rem_minmax(0,1fr)_auto] items-end gap-2">
+                                            <label class="block">
+                                                <span class="block text-xs text-[#888888] mb-1">Points off</span>
+                                                <input type="number" step="0.5" min="0" max="100" x-model="deductionPointsInput" required
+                                                       class="w-full h-9 px-3 rounded-lg border border-[#2e2e2e] bg-[#171717] text-sm font-mono tabular-nums text-[#ededed] focus:outline-none focus:border-[#3ecf8e]/60 focus:ring-2 focus:ring-[#3ecf8e]/15">
+                                            </label>
+                                            <label class="block min-w-0">
+                                                <span class="block text-xs text-[#888888] mb-1">Reason <span class="text-[#666666]">(the student sees it)</span></span>
+                                                <input type="text" maxlength="1000" x-model="deductionReasonInput" placeholder="Pasted code three times"
+                                                       class="w-full h-9 px-3 rounded-lg border border-[#2e2e2e] bg-[#171717] text-sm text-[#ededed] placeholder-[#666666] focus:outline-none focus:border-[#3ecf8e]/60 focus:ring-2 focus:ring-[#3ecf8e]/15">
+                                            </label>
+                                            <button type="submit" :disabled="anomalyBusy"
+                                                    class="h-9 px-3 rounded-lg bg-[#ededed] text-sm font-semibold text-[#0f0f0f] hover:bg-white transition-[color,background-color,border-color,scale] active:scale-[0.97] disabled:opacity-50"
+                                                    x-text="student.anomaly_deduction !== null ? 'Change' : 'Deduct'"></button>
+                                        </form>
+                                        <p class="text-xs text-[#888888]">Taken off the final grade after the AI grade and any change you make to it. Enter 0 to remove it.</p>
+                                    </div>
+                                </template>
+                                <p x-show="anomalyMessage" x-cloak class="text-xs" :class="anomalyMessageOk ? 'text-[#3ecf8e]' : 'text-red-300'" x-text="anomalyMessage" role="status"></p>
+                            </section>
+
                             <div>
                                 <div class="flex items-baseline justify-between text-sm">
                                     <span class="text-[#888888]">Tasks done</span>
@@ -840,6 +895,9 @@
                                                 <span class="px-1.5 py-0.5 rounded border text-[11px] font-medium"
                                                       :class="{ 'border-red-500/30 bg-red-500/10 text-red-300': item.severity === 'high', 'border-amber-400/30 bg-amber-400/10 text-amber-300': item.severity === 'medium', 'border-[#2e2e2e] text-[#a3a3a3]': item.severity !== 'high' && item.severity !== 'medium' }"
                                                       x-text="item.severity ? item.severity.charAt(0).toUpperCase() + item.severity.slice(1) : 'Low'"></span>
+                                                <template x-if="item.warning_number">
+                                                    <span class="px-1.5 py-0.5 rounded border border-red-500/30 text-[11px] font-medium text-red-300" x-text="'Warning ' + item.warning_number + '/' + maxWarnings"></span>
+                                                </template>
                                             </div>
                                             <p class="mt-0.5 text-xs text-[#888888]" x-text="relativeTime(item.created_at)"></p>
                                         </div>
@@ -903,13 +961,20 @@
                             <template x-if="student.status === 'completed'">
                                 <div class="space-y-5">
                                     <a :href="`/sessions/${student.id}#submitted-files`" class="inline-flex text-sm font-medium text-[#3ecf8e] hover:underline underline-offset-2">Read the submitted files</a>
-                                    <div class="grid grid-cols-3 gap-px rounded-xl overflow-hidden border border-[#2e2e2e] bg-[#2e2e2e]">
+                                    <div class="grid gap-px rounded-xl overflow-hidden border border-[#2e2e2e] bg-[#2e2e2e]" :class="student.anomaly_deduction !== null ? 'grid-cols-2 sm:grid-cols-4' : 'grid-cols-3'">
                                         <div class="bg-[#0f0f0f] p-3.5">
                                             <p class="text-xs text-[#888888]">Final grade</p>
                                             <p class="mt-1 text-2xl font-semibold tabular-nums text-[#ededed]" x-text="formatScore(student.effective_score) + '%'"></p>
                                             <p class="text-xs mt-0.5" :class="student.is_overridden ? 'text-[#3ecf8e]' : (student.ai_grade_summary && student.ai_grade_summary.needs_review ? 'text-amber-300' : 'text-[#888888]')"
-                                               x-text="student.is_overridden ? 'Your grade' : (student.ai_grade_summary && student.ai_grade_summary.needs_review ? 'Provisional: needs your review' : 'AI grade')"></p>
+                                               x-text="(student.is_overridden ? 'Your grade' : (student.ai_grade_summary && student.ai_grade_summary.needs_review ? 'Provisional: needs your review' : 'AI grade')) + (student.anomaly_deduction !== null ? ' less deduction' : '')"></p>
                                         </div>
+                                        <template x-if="student.anomaly_deduction !== null">
+                                            <div class="bg-[#0f0f0f] p-3.5" :title="student.anomaly_deduction_reason || ''">
+                                                <p class="text-xs text-[#888888]">Anomaly deduction</p>
+                                                <p class="mt-1 text-2xl font-semibold tabular-nums text-red-300" x-text="'−' + formatScore(student.anomaly_deduction)"></p>
+                                                <p class="text-xs mt-0.5 text-[#888888] truncate" x-text="student.anomaly_deduction_reason || 'For anomaly warnings'"></p>
+                                            </div>
+                                        </template>
                                         <div class="bg-[#0f0f0f] p-3.5">
                                             <p class="text-xs text-[#888888]">AI grade</p>
                                             <p class="mt-1 text-2xl font-semibold tabular-nums" :class="student.is_overridden ? 'text-[#666666] line-through decoration-1' : 'text-[#ededed]'" x-text="formatScore(student.performance_score) + '%'"></p>
@@ -1077,6 +1142,62 @@ function instructorMonitor() {
         lastFocus: null,
         resolveError: '',
 
+        // Anomaly warnings: the lab's mode, and the stop / deduct actions in the drawer
+        maxWarnings: {{ \App\Services\AnomalyWarnings::MAX_WARNINGS }},
+        anomalyMode: { automatic: {{ $laboratory->isAutomaticAnomalyMode() ? 'true' : 'false' }} },
+        deductionPointsInput: '',
+        deductionReasonInput: '',
+        anomalyBusy: false,
+        anomalyMessage: '',
+        anomalyMessageOk: false,
+
+        warningStatus(s) {
+            const max = this.maxWarnings;
+            if (s.anomaly_stopped_at) {
+                return (s.anomaly_stopped_by_system ? 'Stopped and submitted automatically' : 'You stopped and submitted it') + ' on ' + s.anomaly_stopped_at + '.';
+            }
+            if (s.anomaly_deduction !== null) return 'You deducted ' + this.formatScore(s.anomaly_deduction) + ' points.';
+            if (s.needs_anomaly_decision) return 'This student reached ' + max + ' warnings. Stop the attempt or deduct points.';
+            return this.anomalyMode.automatic
+                ? 'At ' + max + ' warnings the attempt is stopped and submitted.'
+                : 'At ' + max + ' warnings you are alerted to stop the attempt or deduct points.';
+        },
+        anomalyRequest(url, body) {
+            this.anomalyBusy = true;
+            this.anomalyMessage = '';
+            const token = document.querySelector('meta[name="csrf-token"]')?.getAttribute('content') || '{{ csrf_token() }}';
+            return fetch(url, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', 'Accept': 'application/json', 'X-CSRF-TOKEN': token },
+                body: JSON.stringify(body || {}),
+            })
+                .then((res) => res.json().then((data) => {
+                    if (!res.ok) throw new Error(data.message || "That didn't work. Try again.");
+                    return data;
+                }))
+                .then((data) => {
+                    this.anomalyMessageOk = true;
+                    this.anomalyMessage = data.message + ' Updating the roster…';
+                    setTimeout(() => window.location.reload(), 800);
+                })
+                .catch((err) => {
+                    this.anomalyBusy = false;
+                    this.anomalyMessageOk = false;
+                    this.anomalyMessage = err.message || "That didn't work. Try again.";
+                });
+        },
+        stopForAnomalies() {
+            if (!this.student) return;
+            this.anomalyRequest(`/instructor/sessions/${this.student.id}/anomaly-stop`);
+        },
+        deductForAnomalies() {
+            if (!this.student) return;
+            this.anomalyRequest(`/instructor/sessions/${this.student.id}/anomaly-deduction`, {
+                points: parseFloat(this.deductionPointsInput),
+                reason: this.deductionReasonInput,
+            });
+        },
+
         // Grade override form inside the drawer
         overrideScoreInput: '',
         overrideReasonInput: '',
@@ -1098,6 +1219,10 @@ function instructorMonitor() {
             this.overrideReasonInput = data.instructor_override_reason || '';
             this.overrideApplyToTeam = true;
             this.overrideFeedbackMessage = '';
+            this.deductionPointsInput = data.anomaly_deduction !== null && data.anomaly_deduction !== undefined ? data.anomaly_deduction : '';
+            this.deductionReasonInput = data.anomaly_deduction_reason || '';
+            this.anomalyMessage = '';
+            this.anomalyBusy = false;
             this.drawerOpen = true;
             document.documentElement.classList.add('overflow-hidden');
             this.$nextTick(() => this.$refs.drawer && this.$refs.drawer.focus());
@@ -1373,7 +1498,15 @@ function instructorMonitor() {
                 return;
             }
             const label = String(anomaly.type).replace(/_/g, ' ');
-            this.liveUpdateMessage = `New flag from ${anomaly.student_name || 'a student'}: ${label.charAt(0).toUpperCase() + label.slice(1)}.`;
+            const who = anomaly.student_name || 'a student';
+            if (Number(anomaly.warning_number) === this.maxWarnings) {
+                this.liveUpdateMessage = this.anomalyMode.automatic
+                    ? `${who} got ${this.maxWarnings} warnings, so the attempt was stopped and submitted.`
+                    : `${who} got ${this.maxWarnings} warnings. Refresh to stop the attempt or deduct points.`;
+                return;
+            }
+            this.liveUpdateMessage = `New flag from ${who}: ${label.charAt(0).toUpperCase() + label.slice(1)}.`
+                + (anomaly.warning_number ? ` Warning ${anomaly.warning_number} of ${this.maxWarnings}.` : '');
         },
 
         matchesSearch(name, group) {
