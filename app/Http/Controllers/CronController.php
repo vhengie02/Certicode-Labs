@@ -35,6 +35,9 @@ class CronController extends Controller
         Artisan::call('certicode:prune-team-docs');
         $teamDocsOutput = trim(Artisan::output());
 
+        Artisan::call('certicode:prune-face-enrollments');
+        $faceDataOutput = trim(Artisan::output());
+
         return response()->json([
             'status' => 'success',
             'timestamp' => now()->toIso8601String(),
@@ -44,6 +47,7 @@ class CronController extends Controller
                 'anomaly_prune' => $pruneOutput,
                 'snapshots' => $snapshotOutput,
                 'team_docs' => $teamDocsOutput,
+                'face_data' => $faceDataOutput,
             ],
         ]);
     }

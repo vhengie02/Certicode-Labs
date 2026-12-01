@@ -385,7 +385,7 @@
                     </div>
                     <div class="py-3.5">
                         <dt class="text-sm font-medium text-[#ededed]">Camera</dt>
-                        <dd class="mt-0.5 text-[13px] text-[#888888]">Checks that you're present while a lab runs. A snapshot is kept only when the camera raises a flag.</dd>
+                        <dd class="mt-0.5 text-[13px] text-[#888888]">Checks that you're present while a lab runs{{ \App\Support\FaceScan::enabled() ? ", and that it's your enrolled face" : '' }}. A snapshot is kept only when the camera raises a flag.</dd>
                     </div>
                     <div class="py-3.5 last:pb-0">
                         <dt class="text-sm font-medium text-[#ededed]">Your work</dt>
@@ -415,6 +415,34 @@
                         </form>
                     @endif
                 </div>
+                @if (\App\Support\FaceScan::appliesTo($user) || $user->faceEnrollment)
+                    @php($faceEnrollment = $user->faceEnrollment)
+                    <div id="face-scan" class="flex flex-wrap items-center justify-between gap-3 border-t border-[#232323] px-6 py-4 scroll-mt-4">
+                        <div>
+                            <p class="text-sm font-medium text-[#ededed]">Face scan</p>
+                            <p class="mt-0.5 text-[13px] text-[#888888]">
+                                @if ($faceEnrollment)
+                                    Enrolled on {{ $faceEnrollment->enrolled_at->format('F j, Y') }}. We keep a fingerprint of your face (numbers, not a picture) to check it's you in labs.
+                                    It's deleted after {{ \App\Models\FaceEnrollment::RETENTION_MONTHS }} months without signing in. Labs can't start without it.
+                                @else
+                                    Not enrolled. Labs can't start until you scan your face.
+                                @endif
+                            </p>
+                        </div>
+                        <div class="flex flex-wrap gap-2">
+                            @if (\App\Support\FaceScan::appliesTo($user))
+                                <a href="{{ route('face-enrollment.show') }}" class="ui-btn ui-btn-secondary">{{ $faceEnrollment ? 'Scan again' : 'Scan my face' }}</a>
+                            @endif
+                            @if ($faceEnrollment)
+                                <form action="{{ route('face-enrollment.destroy') }}" method="POST">
+                                    @csrf
+                                    @method('DELETE')
+                                    <button type="submit" class="ui-btn ui-btn-secondary">Delete face data</button>
+                                </form>
+                            @endif
+                        </div>
+                    </div>
+                @endif
                 <p class="border-t border-[#232323] px-6 py-4 text-[13px] text-[#888888]">
                     Read the <a href="{{ route('legal.privacy') }}" class="text-[#3ecf8e] hover:underline">Privacy Policy</a>,
                     <a href="{{ route('legal.terms') }}" class="text-[#3ecf8e] hover:underline">Terms of Service</a> and

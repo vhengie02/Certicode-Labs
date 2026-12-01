@@ -1,0 +1,268 @@
+// The live face scan in the browser: guides the student through the server's challenge (turn
+// the head, face the front, blink) and takes the pictures the server checks
+// (App\Support\FaceScan). Used by the face enrollment page and the lab page's camera check.
+// Needs window.faceapi (/js/face-api.min.js) and the models in /models.
+//
+// The browser only guides and takes pictures. It aims past the server's limits (the `guide`
+// numbers from the challenge), so the pictures it takes pass on the server, which measures
+// them again with its own detector and decides.
+import { descriptorDistance, eyeAspectRatio, headYaw, plainDescriptor, turnDirection } from './face-metrics.js';
+
+export { descriptorDistance };
+
+/** How often the live video is measured, in milliseconds. */
+export const SAMPLE_MS = 120;
+
+/** Samples in a row a pose must hold before a picture is taken. */
+export const HOLD_SAMPLES = 2;
+
+/** The longest side of a picture sent to the server. */
+export const PICTURE_WIDTH = 640;
+
+/** Instructions shown for each hint the tracker gives. */
+export const HINTS = {
+    no_face: 'Move into view of the camera, with your face lit.',
+    many_faces: 'Only you should be in view of the camera.',
+    left: 'Turn your head slowly to your left.',
+    right: 'Turn your head slowly to your right.',
+    front: 'Now look straight at the camera.',
+    blink: 'Keep looking at the camera and blink once, slowly.',
+    face_camera: 'Face the camera.',
+    done: 'Checking your scan…',
+};
+
+const median = (values) => {
+    const sorted = [...values].sort((a, b) => a - b);
+    return sorted[Math.floor(sorted.length / 2)];
+};
+
+/**
+ * Follows the student through the challenge's steps, one live sample at a time, and says when
+ * to take a picture. No camera or DOM here, so it can be tested on made-up samples.
+ *
+ * @param {object} challenge
+ * @param {string[]} challenge.steps 'left', 'right', 'front', 'blink', in order
+ * @param {{min_turn: number, max_front_yaw: number, max_blink_yaw: number, blink_ear_ratio: number, reopen_ear_ratio: number}} challenge.guide
+ * @param {number} frontPictures Pictures to take facing the front (the server takes 1 to 3)
+ */
+export function createTracker(challenge, frontPictures = 2) {
+    const { steps, guide } = challenge;
+    let index = 0;
+    let streak = 0;
+    let taken = 0;
+    let sinceLast = Infinity;
+    const frontEars = [];
+    let openEyes = null;
+    let blinkPhase = 'open'; // open -> waiting -> closed
+
+    const advance = () => {
+        index++;
+        streak = 0;
+        taken = 0;
+        sinceLast = Infinity;
+    };
+
+    return {
+        get step() { return steps[index] ?? null; },
+        get done() { return index >= steps.length; },
+        get openEyes() { return openEyes; },
+        /** Share of the steps finished, from 0 to 1. */
+        get progress() { return Math.min(1, index / steps.length); },
+
+        /**
+         * @param {{faceCount: number, yaw: number, ear: number}} sample
+         * @returns {{capture: boolean, hint: string}} Whether to take a picture of this very frame
+         */
+        feed(sample) {
+            const step = steps[index];
+            if (!step) return { capture: false, hint: 'done' };
+
+            sinceLast++;
+            if (sample.faceCount !== 1) {
+                streak = 0;
+                return { capture: false, hint: sample.faceCount === 0 ? 'no_face' : 'many_faces' };
+            }
+
+            if (step === 'left' || step === 'right') {
+                streak = turnDirection(sample.yaw, guide.min_turn) === step ? streak + 1 : 0;
+                if (streak >= HOLD_SAMPLES) {
+                    advance();
+                    return { capture: true, hint: step };
+                }
+                return { capture: false, hint: step };
+            }
+
+            if (step === 'front') {
+                streak = Math.abs(sample.yaw) <= guide.max_front_yaw ? streak + 1 : 0;
+                // Pictures a few samples apart, so they aren't the same instant
+                if (streak >= HOLD_SAMPLES + 1 && sinceLast >= 3) {
+                    frontEars.push(sample.ear);
+                    taken++;
+                    sinceLast = 0;
+                    if (taken >= frontPictures) {
+                        openEyes = median(frontEars);
+                        advance();
+                    }
+                    return { capture: true, hint: 'front' };
+                }
+                return { capture: false, hint: 'front' };
+            }
+
+            // Blink: eyes open, then closed, then open again, facing the camera
+            if (Math.abs(sample.yaw) > guide.max_blink_yaw) {
+                return { capture: false, hint: 'face_camera' };
+            }
+            const open = sample.ear >= openEyes * guide.reopen_ear_ratio;
+            const closed = sample.ear <= openEyes * guide.blink_ear_ratio;
+            if (blinkPhase === 'open' && open) {
+                blinkPhase = 'waiting';
+                return { capture: true, hint: 'blink' };
+            }
+            if (blinkPhase === 'waiting' && closed) {
+                blinkPhase = 'closed';
+                return { capture: true, hint: 'blink' };
+            }
+            if (blinkPhase === 'closed' && open) {
+                advance();
+                return { capture: true, hint: 'done' };
+            }
+            return { capture: false, hint: 'blink' };
+        },
+    };
+}
+
+/** Load the models a scan needs; the fingerprint model too when the page matches faces itself. */
+export async function loadModels({ descriptors = false } = {}) {
+    const nets = window.faceapi.nets;
+    const wanted = [nets.tinyFaceDetector, nets.faceLandmark68Net];
+    if (descriptors) wanted.push(nets.ssdMobilenetv1, nets.faceRecognitionNet);
+    await Promise.all(wanted.filter((net) => !net.isLoaded).map((net) => net.loadFromUri('/models')));
+}
+
+/** The student's face among detections: the largest confident one, else the largest. */
+function mainFace(faces) {
+    const area = (f) => f.detection.box.width * f.detection.box.height;
+    const sorted = [...faces].sort((a, b) => area(b) - area(a));
+    return sorted.find((f) => f.detection.score >= 0.5) ?? sorted[0];
+}
+
+/** Faces a detector this sure of, or the student's own: a second unsure box isn't a person. */
+function faceCount(faces) {
+    if (faces.length <= 1) return faces.length;
+    return Math.max(1, faces.filter((f) => f.detection.score >= 0.5).length);
+}
+
+/** Draw the current video frame on a canvas at most PICTURE_WIDTH wide. */
+export function drawFrame(video, canvas) {
+    const width = video.videoWidth || PICTURE_WIDTH;
+    const height = video.videoHeight || Math.round(PICTURE_WIDTH * 0.75);
+    const scale = Math.min(1, PICTURE_WIDTH / width);
+    canvas.width = Math.round(width * scale);
+    canvas.height = Math.round(height * scale);
+    canvas.getContext('2d').drawImage(video, 0, 0, canvas.width, canvas.height);
+    return canvas;
+}
+
+// The fast detector, set loose enough to keep a turned head: on face-api's sample faces it
+// found 19 of 21 at these settings and 16 of 21 at 320 px / 0.4, missing mostly turned ones.
+// A loose second box doesn't count as a person (faceCount).
+export const LIVE_INPUT_SIZE = 416;
+export const LIVE_SCORE_THRESHOLD = 0.2;
+
+async function measure(canvas) {
+    const faceapi = window.faceapi;
+    const faces = await faceapi
+        .detectAllFaces(canvas, new faceapi.TinyFaceDetectorOptions({ inputSize: LIVE_INPUT_SIZE, scoreThreshold: LIVE_SCORE_THRESHOLD }))
+        .withFaceLandmarks();
+    if (faces.length === 0) return { faceCount: 0, yaw: 0, ear: 0 };
+    const points = mainFace(faces).landmarks.positions;
+    return { faceCount: faceCount(faces), yaw: headYaw(points), ear: eyeAspectRatio(points) };
+}
+
+/** The fingerprint of the one face in a picture, or null. */
+export async function pictureDescriptor(source) {
+    const faceapi = window.faceapi;
+    const face = await faceapi
+        .detectSingleFace(source, new faceapi.SsdMobilenetv1Options({ minConfidence: 0.3 }))
+        .withFaceLandmarks()
+        .withFaceDescriptor();
+    return face ? plainDescriptor(face.descriptor) : null;
+}
+
+const loadImage = (src) => new Promise((resolve, reject) => {
+    const image = new Image();
+    image.onload = () => resolve(image);
+    image.onerror = reject;
+    image.src = src;
+});
+
+/**
+ * Run a challenge on the live video. Resolves with the pictures to send as
+ * `face_scan.frames`, or rejects with an Error whose `code` is 'timeout' or 'cancelled'.
+ *
+ * @param {object} options
+ * @param {HTMLVideoElement} options.video A playing camera stream
+ * @param {object} options.challenge From the server's challenge endpoint
+ * @param {number} [options.frontPictures]
+ * @param {boolean} [options.withDescriptors] Add the browser's own fingerprints (the lab check
+ *   falls back on them when the server can't measure); needs loadModels({descriptors: true})
+ * @param {(hint: string, step: string|null, progress: number) => void} [options.onHint]
+ * @param {AbortSignal} [options.signal]
+ */
+export async function runChallenge({ video, challenge, frontPictures = 2, withDescriptors = false, onHint = () => {}, signal }) {
+    const tracker = createTracker(challenge, frontPictures);
+    const canvas = document.createElement('canvas');
+    const frames = [];
+    // Leave the server time to receive the pictures before the challenge runs out
+    const deadline = Date.now() + Math.max(10, challenge.expires_in - 15) * 1000;
+
+    while (!tracker.done) {
+        if (signal?.aborted) throw Object.assign(new Error('Scan cancelled.'), { code: 'cancelled' });
+        if (Date.now() > deadline) throw Object.assign(new Error('The face scan timed out.'), { code: 'timeout' });
+
+        const started = Date.now();
+        const step = tracker.step;
+        drawFrame(video, canvas);
+        const sample = await measure(canvas);
+        const { capture, hint } = tracker.feed(sample);
+        if (capture) {
+            frames.push({
+                step,
+                image_base64: canvas.toDataURL('image/jpeg', 0.8),
+                measures: { face_count: 1, yaw: round(sample.yaw), ear: round(sample.ear), descriptor: null },
+            });
+        }
+        onHint(hint, tracker.step, tracker.progress);
+
+        await new Promise((resolve) => setTimeout(resolve, Math.max(0, SAMPLE_MS - (Date.now() - started))));
+    }
+
+    if (withDescriptors) {
+        for (const frame of frames) {
+            frame.measures.descriptor = await pictureDescriptor(await loadImage(frame.image_base64));
+        }
+    }
+
+    return frames;
+}
+
+/**
+ * One look at the live video for the in-lab face check: how many faces, and the fingerprint
+ * and picture of the student's when there is exactly one.
+ */
+export async function liveFace(video) {
+    const canvas = drawFrame(video, document.createElement('canvas'));
+    const faceapi = window.faceapi;
+    const faces = await faceapi
+        .detectAllFaces(canvas, new faceapi.SsdMobilenetv1Options({ minConfidence: 0.3 }))
+        .withFaceLandmarks()
+        .withFaceDescriptors();
+    if (faces.length !== 1) return { faceCount: faces.length, descriptor: null, image_base64: null };
+    return {
+        faceCount: 1,
+        descriptor: plainDescriptor(faces[0].descriptor),
+        image_base64: canvas.toDataURL('image/jpeg', 0.7),
+    };
+}
+
+const round = (value) => Math.round(value * 1e4) / 1e4;
