@@ -14,7 +14,7 @@
       "includeFiles": "{public/models/ssd_mobilenetv1_*,public/models/tiny_face_detector_*,node_modules/@tensorflow/tfjs-backend-wasm/dist/*.wasm}"
     },
     "api/face-analyze.js": {
-      "maxDuration": 60,
+      "maxDuration": 45,
       "includeFiles": "{public/models/ssd_mobilenetv1_*,public/models/face_landmark_68_model*,public/models/face_recognition_model*,public/js/face-metrics.js,node_modules/@tensorflow/tfjs-backend-wasm/dist/*.wasm}"
     }
   },
