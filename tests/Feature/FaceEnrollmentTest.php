@@ -167,6 +167,22 @@ class FaceEnrollmentTest extends TestCase
         $this->actingAs($this->student->fresh())->get(route('dashboard'))->assertOk();
     }
 
+    public function test_the_turn_arrows_follow_the_hint_shown_not_the_step(): void
+    {
+        // "Move into view" during the left step must not show a left arrow
+        $this->actingAs($this->student)->get(route('face-enrollment.show'))->assertOk()
+            ->assertSee('x-show="hintKey === \'left\'"', false)
+            ->assertSee('x-show="hintKey === \'right\'"', false)
+            ->assertDontSee('x-show="step === ', false);
+    }
+
+    public function test_the_scan_shows_an_outline_where_to_put_the_face(): void
+    {
+        $this->actingAs($this->student)->get(route('face-enrollment.show'))->assertOk()
+            ->assertSee('face-guide', false)
+            ->assertSee("['starting', 'scanning'].includes(state)");
+    }
+
     public function test_settings_data_download_and_account_deletion_stay_open_without_a_scan(): void
     {
         $this->actingAs($this->student)->get(route('settings.show'))->assertOk()->assertSee('Not enrolled');

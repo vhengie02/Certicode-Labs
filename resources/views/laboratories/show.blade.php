@@ -538,6 +538,7 @@
                             <div x-show="status !== 'consent'" class="relative rounded-lg overflow-hidden border border-[#2e2e2e] bg-[#0d0d0d] aspect-video mb-4 flex items-center justify-center">
                                 <video x-ref="videoEl" autoplay playsinline muted class="w-full h-full object-cover scale-x-[-1]"></video>
                                 <canvas x-ref="canvasEl" class="hidden"></canvas>
+                                <x-face-guide show="status === 'face_scan'" found="faceScanHintKey && !['no_face', 'many_faces'].includes(faceScanHintKey)" />
 
                                 <div x-show="status === 'requesting'" class="absolute inset-0 bg-[#0d0d0d]/90 flex flex-col items-center justify-center p-4 text-center">
                                     <div class="w-8 h-8 rounded-full border-2 border-[#3ecf8e] border-t-transparent animate-spin mb-3"></div>
@@ -570,9 +571,9 @@
                                         <div class="h-full bg-[#3ecf8e] transition-[width] duration-300" :style="`width: ${Math.round(faceScanProgress * 100)}%`"></div>
                                     </div>
                                     <span class="text-xs font-medium text-white flex items-center gap-2">
-                                        <span x-show="faceScanStep === 'left'" aria-hidden="true">&larr;</span>
+                                        <span x-show="faceScanHintKey === 'left'" aria-hidden="true">&larr;</span>
                                         <span x-text="faceScanHint"></span>
-                                        <span x-show="faceScanStep === 'right'" aria-hidden="true">&rarr;</span>
+                                        <span x-show="faceScanHintKey === 'right'" aria-hidden="true">&rarr;</span>
                                     </span>
                                 </div>
 
@@ -878,7 +879,7 @@ function preLabCameraGate(labId, initialSessionId) {
         // Face scans (App\Support\FaceScan): the check is a live scan matched with the
         // student's enrolled face, and the lab checks the face again every few minutes
         faceScanRequired: @json(\App\Support\FaceScan::appliesTo(auth()->user())),
-        faceScanStep: null,
+        faceScanHintKey: null, // the tracker's hint (left, right, no_face…): turn arrows only for left and right
         faceScanHint: '',
         faceScanProgress: 0,
         // Every this many in-lab checks (10 s apart) that see one face, the face is matched
@@ -1339,6 +1340,7 @@ function preLabCameraGate(labId, initialSessionId) {
 
             this.status = 'face_scan';
             this.faceScanProgress = 0;
+            this.faceScanHintKey = null;
             let frames;
             try {
                 frames = await FaceChallenge.runChallenge({
@@ -1346,9 +1348,9 @@ function preLabCameraGate(labId, initialSessionId) {
                     challenge,
                     frontPictures: 2,
                     withDescriptors: true,
-                    onHint: (hint, step, progress) => {
+                    onHint: (hint, _step, progress) => {
                         this.faceScanHint = FaceChallenge.HINTS[hint] ?? '';
-                        this.faceScanStep = step;
+                        this.faceScanHintKey = hint;
                         this.faceScanProgress = progress;
                     },
                 });

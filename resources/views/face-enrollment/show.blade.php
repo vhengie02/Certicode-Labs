@@ -33,14 +33,15 @@
         {{-- Camera view, shown as a mirror so turning left moves left on screen --}}
         <div class="mt-6 relative rounded-xl overflow-hidden border border-[var(--cc-line)] bg-black aspect-[4/3]" x-show="['starting', 'scanning', 'sending'].includes(state)">
             <video x-ref="video" autoplay muted playsinline class="w-full h-full object-cover" style="transform: scaleX(-1)"></video>
+            <x-face-guide show="['starting', 'scanning'].includes(state)" found="state === 'scanning' && hintKey && !['no_face', 'many_faces'].includes(hintKey)" />
             <div class="absolute inset-x-0 bottom-0 p-3 bg-gradient-to-t from-black/90 to-transparent">
                 <div class="h-1 rounded-full bg-white/10 overflow-hidden" aria-hidden="true">
                     <div class="h-full bg-[#3ecf8e] transition-[width] duration-300" :style="`width: ${Math.round(progress * 100)}%`"></div>
                 </div>
                 <p class="mt-2 text-[15px] font-medium text-white flex items-center gap-2" aria-live="polite">
-                    <span x-show="step === 'left'" aria-hidden="true">&larr;</span>
+                    <span x-show="hintKey === 'left'" aria-hidden="true">&larr;</span>
                     <span x-text="hintText"></span>
-                    <span x-show="step === 'right'" aria-hidden="true">&rarr;</span>
+                    <span x-show="hintKey === 'right'" aria-hidden="true">&rarr;</span>
                 </p>
             </div>
         </div>
@@ -100,7 +101,7 @@
         consent: false,
         busy: false,
         message: '',
-        step: null,
+        hintKey: null, // the tracker's hint (left, right, no_face…): turn arrows only for left and right
         hint: '',
         progress: 0,
         canSkip: @json($canSkip),
@@ -123,6 +124,7 @@
             this.message = '';
             this.state = 'starting';
             this.hint = 'Starting the camera…';
+            this.hintKey = null;
             this.progress = 0;
             try {
                 const FaceChallenge = await window.FaceChallengeReady;
@@ -151,9 +153,9 @@
                     video: this.$refs.video,
                     challenge,
                     frontPictures: 3,
-                    onHint: (hint, step, progress) => {
+                    onHint: (hint, _step, progress) => {
                         this.hint = FaceChallenge.HINTS[hint] ?? '';
-                        this.step = step;
+                        this.hintKey = hint;
                         this.progress = progress;
                     },
                 });
