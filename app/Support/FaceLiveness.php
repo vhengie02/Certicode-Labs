@@ -34,11 +34,14 @@ final class FaceLiveness
     /** A blink is looked for in pictures facing roughly front. */
     public const MAX_BLINK_YAW = 0.3;
 
-    /** Closed: eye openness at most this share of the open eyes in the front pictures. */
-    public const BLINK_EAR_RATIO = 0.8;
+    /**
+     * Closed: eye openness at most this share of the open eyes in the front pictures. Webcam
+     * landmarks rarely shut the eye fully, so a real blink often reads only 75-85%.
+     */
+    public const BLINK_EAR_RATIO = 0.85;
 
     /** Open again after the blink: at least this share. */
-    public const REOPEN_EAR_RATIO = 0.9;
+    public const REOPEN_EAR_RATIO = 0.85;
 
     /** Every front and open-eyed picture within this of the front pictures' average face. */
     public const SAME_PERSON_DISTANCE = 0.6;
@@ -61,8 +64,8 @@ final class FaceLiveness
             'min_turn' => 0.4,
             'max_front_yaw' => 0.12,
             'max_blink_yaw' => 0.2,
-            'blink_ear_ratio' => 0.72,
-            'reopen_ear_ratio' => 0.92,
+            'blink_ear_ratio' => 0.8,
+            'reopen_ear_ratio' => 0.9,
         ];
     }
 

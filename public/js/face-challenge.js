@@ -169,10 +169,22 @@ export function drawFrame(video, canvas) {
 export const LIVE_INPUT_SIZE = 416;
 export const LIVE_SCORE_THRESHOLD = 0.2;
 
-async function measure(canvas) {
+// A blink lasts 100-400 ms, shorter than one look at 416 px on a slow laptop. The blink step
+// faces the front, where a smaller input still finds the face, so it looks faster and without
+// waiting between looks.
+export const BLINK_INPUT_SIZE = 320;
+
+/** How the live video is looked at during a step: detector input size and wait between looks. */
+export function livePace(step) {
+    return step === 'blink'
+        ? { inputSize: BLINK_INPUT_SIZE, waitMs: 0 }
+        : { inputSize: LIVE_INPUT_SIZE, waitMs: SAMPLE_MS };
+}
+
+async function measure(canvas, inputSize) {
     const faceapi = window.faceapi;
     const faces = await faceapi
-        .detectAllFaces(canvas, new faceapi.TinyFaceDetectorOptions({ inputSize: LIVE_INPUT_SIZE, scoreThreshold: LIVE_SCORE_THRESHOLD }))
+        .detectAllFaces(canvas, new faceapi.TinyFaceDetectorOptions({ inputSize, scoreThreshold: LIVE_SCORE_THRESHOLD }))
         .withFaceLandmarks();
     if (faces.length === 0) return { faceCount: 0, yaw: 0, ear: 0 };
     const points = mainFace(faces).landmarks.positions;
@@ -222,8 +234,9 @@ export async function runChallenge({ video, challenge, frontPictures = 2, withDe
 
         const started = Date.now();
         const step = tracker.step;
+        const pace = livePace(step);
         drawFrame(video, canvas);
-        const sample = await measure(canvas);
+        const sample = await measure(canvas, pace.inputSize);
         const { capture, hint } = tracker.feed(sample);
         if (capture) {
             frames.push({
@@ -234,7 +247,7 @@ export async function runChallenge({ video, challenge, frontPictures = 2, withDe
         }
         onHint(hint, tracker.step, tracker.progress);
 
-        await new Promise((resolve) => setTimeout(resolve, Math.max(0, SAMPLE_MS - (Date.now() - started))));
+        await new Promise((resolve) => setTimeout(resolve, Math.max(0, pace.waitMs - (Date.now() - started))));
     }
 
     if (withDescriptors) {
