@@ -118,6 +118,17 @@ class CameraGateTest extends TestCase
             ->assertDontSee('acceptLowLightPresence');
     }
 
+    public function test_the_lab_face_scan_shows_where_to_put_the_face_and_arrows_only_for_turns(): void
+    {
+        $this->actingAs($this->student)
+            ->get(route('laboratories.show', $this->laboratory->id))
+            ->assertOk()
+            ->assertSee('face-guide', false)
+            ->assertSee('x-show="faceScanHintKey === \'left\'"', false)
+            ->assertSee('x-show="faceScanHintKey === \'right\'"', false)
+            ->assertDontSee('faceScanStep', false);
+    }
+
     public function test_a_low_light_check_that_found_no_face_does_not_open_the_lab(): void
     {
         $this->actingAs($this->student)
