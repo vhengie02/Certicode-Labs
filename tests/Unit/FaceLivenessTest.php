@@ -111,8 +111,17 @@ class FaceLivenessTest extends TestCase
 
         // Nor is a squint that stays above the closed line
         $frames = self::goodScan(self::STEPS);
-        $frames[5]['measures']['ear'] = 0.26;
+        $frames[5]['measures']['ear'] = 0.27; // 87% of the open eyes (0.31)
         $this->assertSame('blink', FaceLiveness::judge(self::STEPS, $frames)['reason']);
+    }
+
+    public function test_a_light_blink_on_a_webcam_counts(): void
+    {
+        // Webcam landmarks rarely shut the eye fully: 84% of the open eyes (0.31), then 90%
+        $frames = self::goodScan(self::STEPS);
+        $frames[5]['measures']['ear'] = 0.26;
+        $frames[6]['measures']['ear'] = 0.28;
+        $this->assertTrue(FaceLiveness::judge(self::STEPS, $frames)['passed']);
     }
 
     public function test_the_blink_is_measured_facing_the_camera(): void

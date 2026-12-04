@@ -7,7 +7,7 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { descriptorDistance, eyeAspectRatio, faceMeasures, headYaw, plainDescriptor, turnDirection } from '../../public/js/face-metrics.js';
-import { createTracker, HINTS, HOLD_SAMPLES } from '../../public/js/face-challenge.js';
+import { createTracker, HINTS, HOLD_SAMPLES, livePace, LIVE_INPUT_SIZE, SAMPLE_MS } from '../../public/js/face-challenge.js';
 import { analyzeJpeg, mainFace, NETS } from '../../lib/face-verify/analyzer.js';
 import { createAnalyzeHandler, MAX_FRAME_BYTES, MAX_FRAMES } from '../../lib/face-verify/handler.js';
 import { UnreadablePicture } from '../../lib/face-count/detector.js';
@@ -76,7 +76,7 @@ test('fingerprints: euclidean distance, plain arrays rounded for JSON', () => {
 
 // --- The browser's step tracker ------------------------------------------------------------
 
-const GUIDE = { min_turn: 0.4, max_front_yaw: 0.12, max_blink_yaw: 0.2, blink_ear_ratio: 0.72, reopen_ear_ratio: 0.92 };
+const GUIDE = { min_turn: 0.4, max_front_yaw: 0.12, max_blink_yaw: 0.2, blink_ear_ratio: 0.8, reopen_ear_ratio: 0.9 };
 const sample = (yaw, ear = 0.3, faceCount = 1) => ({ faceCount, yaw, ear });
 
 /** Feed samples and return the steps a picture was taken for, in order. */
@@ -116,13 +116,24 @@ test('takes the front pictures a few samples apart, then a blink: open, closed, 
 
     // Looking away pauses the blink; a squint isn't a blink
     assert.deepEqual(run(tracker, [sample(0.5, 0.1)]), []);
-    assert.deepEqual(run(tracker, [sample(0, 0.3), sample(0, 0.25), sample(0, 0.24)]), ['blink']);
-    assert.deepEqual(run(tracker, [sample(0, 0.15)]), ['blink']);
+    assert.deepEqual(run(tracker, [sample(0, 0.3), sample(0, 0.26), sample(0, 0.25)]), ['blink']);
+    // A light blink, as webcam landmarks see one, is enough: 80% of the open eyes
+    assert.deepEqual(run(tracker, [sample(0, 0.24)]), ['blink']);
     assert.equal(tracker.done, false);
-    assert.deepEqual(run(tracker, [sample(0, 0.2), sample(0, 0.29)]), ['blink']);
+    assert.deepEqual(run(tracker, [sample(0, 0.25), sample(0, 0.27)]), ['blink']);
     assert.equal(tracker.done, true);
     assert.equal(tracker.progress, 1);
     assert.equal(tracker.feed(sample(0)).hint, 'done');
+});
+
+test('the blink step looks as often as the detector can, so a short blink is not missed', () => {
+    for (const step of ['left', 'right', 'front']) {
+        assert.deepEqual(livePace(step), { inputSize: LIVE_INPUT_SIZE, waitMs: SAMPLE_MS }, step);
+    }
+    const blink = livePace('blink');
+    assert.equal(blink.waitMs, 0);
+    assert.ok(blink.inputSize < LIVE_INPUT_SIZE, 'a front-facing face needs no large detector input');
+    assert.equal(blink.inputSize % 32, 0, 'the tiny detector takes multiples of 32');
 });
 
 test('a held-up photo never blinks, so the scan never finishes', () => {
@@ -297,7 +308,7 @@ test('measures turns, blinks and one person in sample photos, when a folder of t
         if (m.kind === 'left') assert.ok(m.yaw >= 0.3, `${m.name}: ${m.yaw}`);
         if (m.kind === 'right') assert.ok(m.yaw <= -0.3, `${m.name}: ${m.yaw}`);
         if (m.kind === 'front') assert.ok(Math.abs(m.yaw) <= 0.2, `${m.name}: ${m.yaw}`);
-        if (m.kind === 'closed') assert.ok(m.ear <= openEyes * 0.8, `${m.name}: ${m.ear} vs ${openEyes}`);
+        if (m.kind === 'closed') assert.ok(m.ear <= openEyes * 0.85, `${m.name}: ${m.ear} vs ${openEyes}`);
         assert.ok(descriptorDistance(m.descriptor, fronts[0].descriptor) <= 0.7, `${m.name} is the same person`);
     }
 });
