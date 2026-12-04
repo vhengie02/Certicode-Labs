@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026-12-05
+
+- VS Code extension 1.11.7 flags short pastes. Before, a paste under 25 characters counted as typing and was never checked against the clipboard, so pasting an 18-character access code raised no flag while a 32-character URL did. Now an insert from 8 characters, not counting whitespace, is flagged when it matches the clipboard, and its characters no longer count toward the student's typing speed. Shorter text, such as a copied name or keyword, still counts as typing. The same exceptions apply as for longer pastes: starter code, the student's own code and a teammate's chat message are not flagged. The server already accepted pastes of any length, so it is unchanged. `min_version` stays at 1.11.4, so no one has to update.
+
 ## 2026-12-01
 
 - Fluid compute is off (`"fluid": false` in `vercel.json`). Every deployment built after about 04:00 UTC returned 500 on every page: the PHP function failed to start with "Cannot find module '/var/task/launcher.launcher' imported from /opt/rust/nodejs.js". Fluid compute's Node bridge stopped loading the `vercel-php` runtime's launcher, whatever the code: a fresh build of the last working commit failed the same way, and so did Node 22, `vercel-php` 0.7.4 and a `package.json` without `"type": "module"`. With Fluid compute off the launcher loads again. Until this fix shipped, production ran a rebuild of an earlier deployment. `VercelFunctionConfigTest` fails if Fluid compute is turned back on while Laravel runs on `vercel-php`.

@@ -72,9 +72,10 @@ test('switching sessions forgets the previous lab\'s starter baseline', async ()
 });
 
 /**
- * Feed the provider one big insertion, as VS Code reports it, and return the telemetry sent.
+ * Feed the provider one insertion, as VS Code reports it, and return the pastes flagged and the
+ * keystrokes counted.
  */
-async function insert(text: string, { dirty = true, starterFiles = LAB1 } = {}) {
+async function insertText(text: string, { dirty = true, starterFiles = LAB1 } = {}) {
     const p = provider();
     const sent: any[] = [];
     p._sessionId = 1;
@@ -87,7 +88,13 @@ async function insert(text: string, { dirty = true, starterFiles = LAB1 } = {}) 
         reason: undefined,
     });
     await new Promise(r => setTimeout(r, 10));
-    return sent.filter(s => s.type === 'paste_anomaly');
+    if (p._wpmSyncTimer) { clearTimeout(p._wpmSyncTimer); }
+    return { flags: sent.filter(s => s.type === 'paste_anomaly'), keystrokes: p._totalKeystrokes };
+}
+
+/** Feed the provider one big insertion and return the pastes flagged. */
+async function insert(text: string, options: { dirty?: boolean; starterFiles?: typeof LAB1 } = {}) {
+    return (await insertText(text, options)).flags;
 }
 
 const SNIPPET = 'public static void main(String[] args) {\n        \n    }';
@@ -105,6 +112,51 @@ test('a reload from disk is not flagged as a paste', async () => {
 test('text that came from the clipboard is still flagged', async () => {
     stubState.clipboard = '  public static void main(String[] args) {\n\n  }';
     assert.strictEqual((await insert(SNIPPET)).length, 1);
+});
+
+const SHORT_PASTE = 'EXO-P4MJ-5YS5-E2MR';
+
+test('a short paste from the clipboard is flagged, and not counted as typing', async () => {
+    stubState.clipboard = SHORT_PASTE;
+    const { flags, keystrokes } = await insertText(SHORT_PASTE);
+    assert.strictEqual(flags.length, 1);
+    assert.strictEqual(flags[0].payload.pasted_length, SHORT_PASTE.length);
+    assert.strictEqual(flags[0].payload.snippet, SHORT_PASTE);
+    assert.strictEqual(keystrokes, 0);
+});
+
+test('a paste of eight characters is flagged', async () => {
+    stubState.clipboard = 'abcd1234';
+    assert.strictEqual((await insert('abcd1234')).length, 1);
+});
+
+test('a paste under eight characters counts as typing', async () => {
+    stubState.clipboard = 'count++';
+    const { flags, keystrokes } = await insertText('count++');
+    assert.strictEqual(flags.length, 0);
+    assert.strictEqual(keystrokes, 7);
+});
+
+test('spaces do not count toward the eight characters of a short paste', async () => {
+    stubState.clipboard = '  a = b + c;  ';
+    assert.strictEqual((await insert('  a = b + c;  ')).length, 0);
+});
+
+test('a short completion that is not on the clipboard counts as typing', async () => {
+    stubState.clipboard = 'something else the student copied';
+    const { flags, keystrokes } = await insertText('System.out');
+    assert.strictEqual(flags.length, 0);
+    assert.strictEqual(keystrokes, 'System.out'.length);
+});
+
+test('a short reload from disk is not flagged as a paste', async () => {
+    stubState.clipboard = SHORT_PASTE;
+    assert.strictEqual((await insert(SHORT_PASTE, { dirty: false })).length, 0);
+});
+
+test('a short paste of starter code is not flagged', async () => {
+    stubState.clipboard = '/* lab 1 */';
+    assert.strictEqual((await insert('/* lab 1 */')).length, 0);
 });
 
 const MULTILINE_STARTER = [{
@@ -240,6 +292,19 @@ test('a paste is flagged even when auto save cleans the file again at once', asy
     stubState.clipboard = SOLUTION;
 
     editSaved(p, doc, SOLUTION);
+    doc.isDirty = false;
+    p.handleDocumentChange({ document: doc, contentChanges: [], reason: undefined });
+
+    assert.strictEqual((await flagged()).length, 1);
+});
+
+test('a short paste is flagged even when auto save cleans the file again at once', async () => {
+    const { p, flagged } = pasteRecorder();
+    const doc = openDocument('/workspace/Main.java', '');
+    p.rememberDocumentText(doc);
+    stubState.clipboard = SHORT_PASTE;
+
+    editSaved(p, doc, SHORT_PASTE);
     doc.isDirty = false;
     p.handleDocumentChange({ document: doc, contentChanges: [], reason: undefined });
 
@@ -422,6 +487,21 @@ test('one chat line does not excuse a whole paste that contains it', async () =>
 
 test('pasting a teammate\'s snippet from chat is not flagged', async () => {
     assert.strictEqual((await pasteWithChat(SOLUTION, SOLUTION.trim())).length, 0);
+});
+
+test('a short paste from a teammate\'s chat message is not flagged', async () => {
+    assert.strictEqual((await pasteWithChat(SHORT_PASTE, `use the key ${SHORT_PASTE} for this`)).length, 0);
+});
+
+test('a short paste of the student\'s own code is not flagged', async () => {
+    const { p, flagged } = pasteRecorder();
+    const doc = openDocument('/workspace/Main.java', `class Main { String key = "${SHORT_PASTE}"; }`);
+    p.rememberDocumentText(doc);
+    stubState.clipboard = SHORT_PASTE;
+
+    edit(p, doc, doc.text.lastIndexOf('}'), 0, SHORT_PASTE);
+
+    assert.strictEqual((await flagged()).length, 0);
 });
 
 test('keeping files that differ from the starter code tells the instructor', async () => {

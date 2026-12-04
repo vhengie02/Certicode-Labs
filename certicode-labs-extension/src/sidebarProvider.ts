@@ -34,6 +34,9 @@ const MIN_CHAT_SNIPPET_LENGTH = 20;
 const MIN_CHAT_SHARE_OF_PASTE = 0.8;
 // An insertion this long, or a deletion this long, is treated as a block of code rather than typing.
 const MIN_BLOCK_LENGTH = 25;
+// A shorter insertion that matches the clipboard is flagged as a paste from this many characters,
+// not counting whitespace. Below it, a copied name or keyword stays typing.
+const MIN_SHORT_PASTE_CHARS = 8;
 // Blocks kept so that pasting code the student cut earlier isn't flagged.
 const MAX_REMOVED_BLOCKS = 50;
 // Pasted text kept for the instructor. The server keeps the same amount.
@@ -1586,44 +1589,39 @@ export class SidebarProvider implements vscode.WebviewViewProvider, vscode.Dispo
             if (change.text.length === 1) {
                 this.recordKeystroke(1);
             } else if (change.text.length > 1 && change.text.length < MIN_BLOCK_LENGTH) {
-                this.recordKeystroke(change.text.length);
+                // Short text from the clipboard is a paste too, such as an access code or a URL.
+                // Until the clipboard is read it can't count as typing. A reload from disk never
+                // makes the document dirty, so it counts as neither.
+                if (change.text.replace(/\s+/g, '').length >= MIN_SHORT_PASTE_CHARS
+                    && !this.isExcusedPaste(change.text.trim(), event.document, textBefore)) {
+                    const file = vscode.workspace.asRelativePath(event.document.uri);
+                    const wpm = this._currentWpm;
+                    this.whenDirty(event.document, () => {
+                        void this.matchesClipboard(change.text).then(fromClipboard => {
+                            if (fromClipboard) {
+                                this.reportPaste(change.text, file, wpm);
+                            } else {
+                                this.recordKeystroke(change.text.length);
+                            }
+                        });
+                    });
+                } else {
+                    this.recordKeystroke(change.text.length);
+                }
             } else if (change.text.length >= MIN_BLOCK_LENGTH) {
                 // Bulk code insertion detected!
-                const trimmedPaste = change.text.trim();
-
-                // Suppression Rule A: Internal Move/Restructure check
-                const isSuppressedA = this.isStarterText(trimmedPaste)
-                    || this.isOwnCode(trimmedPaste, event.document, textBefore);
-
-                // Suppression Rule B: Permitted Collaboration / Team Chat match.
-                // Short chat text is ignored so a one-word message cannot excuse arbitrary pastes,
-                // and a message found inside a paste must be most of it, or one line would excuse the rest.
-                let isSuppressedB = false;
-                if (!isSuppressedA && this._recentChatSnippets.length > 0) {
-                    isSuppressedB = this._recentChatSnippets.some(snippet =>
-                        snippet.length >= MIN_CHAT_SNIPPET_LENGTH
-                        && (snippet.includes(trimmedPaste)
-                            || (trimmedPaste.includes(snippet) && snippet.length >= trimmedPaste.length * MIN_CHAT_SHARE_OF_PASTE))
-                    );
-                }
-
                 // Flagging Rule: External paste without internal/chat justification. Snippets,
                 // quick fixes, completions and reloads from disk also insert big blocks, so only
                 // flag text that is really on the clipboard, in a document the student edited.
                 // Other blocks are only reported if they add up to a large insert.
-                if (!isSuppressedA && !isSuppressedB) {
+                if (!this.isExcusedPaste(change.text.trim(), event.document, textBefore)) {
                     const document = event.document.uri.toString();
                     const file = vscode.workspace.asRelativePath(event.document.uri);
                     const wpm = this._currentWpm;
                     this.whenDirty(event.document, () => {
                         void this.matchesClipboard(change.text).then(fromClipboard => {
                             if (fromClipboard) {
-                                this.sendTelemetry('paste_anomaly', {
-                                    pasted_length: change.text.length,
-                                    snippet: change.text.slice(0, MAX_PASTE_SNIPPET_LENGTH),
-                                    file,
-                                    wpm
-                                });
+                                this.reportPaste(change.text, file, wpm);
                             } else {
                                 this.addToInsertRun(document, file, change.text, wpm);
                             }
@@ -1641,6 +1639,32 @@ export class SidebarProvider implements vscode.WebviewViewProvider, vscode.Dispo
                 this.computeAndSyncDiffs();
             }, 2000);
         }
+    }
+
+    /**
+     * Whether pasted text needs no flag. Suppression Rule A: it is starter code or the student's
+     * own code being moved. Suppression Rule B: it is a teammate's chat message. Short chat text
+     * is ignored so a one-word message cannot excuse arbitrary pastes, and a message found inside
+     * a paste must be most of it, or one line would excuse the rest.
+     */
+    private isExcusedPaste(trimmedPaste: string, document: vscode.TextDocument, textBefore: string | undefined): boolean {
+        if (this.isStarterText(trimmedPaste) || this.isOwnCode(trimmedPaste, document, textBefore)) {
+            return true;
+        }
+        return this._recentChatSnippets.some(snippet =>
+            snippet.length >= MIN_CHAT_SNIPPET_LENGTH
+            && (snippet.includes(trimmedPaste)
+                || (trimmedPaste.includes(snippet) && snippet.length >= trimmedPaste.length * MIN_CHAT_SHARE_OF_PASTE))
+        );
+    }
+
+    private reportPaste(text: string, file: string, wpm: number) {
+        void this.sendTelemetry('paste_anomaly', {
+            pasted_length: text.length,
+            snippet: text.slice(0, MAX_PASTE_SNIPPET_LENGTH),
+            file,
+            wpm
+        });
     }
 
     /**
