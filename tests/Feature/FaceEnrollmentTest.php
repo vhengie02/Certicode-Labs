@@ -96,7 +96,7 @@ class FaceEnrollmentTest extends TestCase
                 'blink' => [[0.0, 0.3], [0.0, 0.12], [0.0, 0.3]],
             };
             foreach ($poses as [$yaw, $ear]) {
-                $measures[] = ['face_count' => 1, 'low_light' => false, 'yaw' => $yaw, 'ear' => $ear, 'descriptor' => FaceLivenessTest::face($shift)];
+                $measures[] = ['face_count' => 1, 'low_light' => false, 'yaw' => $yaw, 'pitch' => 0.5, 'ear' => $ear, 'descriptor' => FaceLivenessTest::face($shift)];
                 $stepOf[] = $step;
             }
         }

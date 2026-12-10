@@ -7,6 +7,7 @@ use App\Models\User;
 use Illuminate\Http\Request;
 use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 
 /**
@@ -179,6 +180,18 @@ final class FaceScan
             $frames,
             $measured,
         ));
+
+        if (! $judged['passed']) {
+            // Which picture lost the face or showed two is otherwise gone with the request
+            Log::info('Face scan did not pass.', [
+                'purpose' => $purpose,
+                'reason' => $judged['reason'],
+                'steps' => array_column($frames, 'step'),
+                'faces' => array_column($measured, 'face_count'),
+                'low_light' => array_column($measured, 'low_light'),
+                'server_check' => $serverCheck,
+            ]);
+        }
 
         $front = collect($frames)->firstWhere('step', FaceLiveness::FRONT);
 

@@ -6,7 +6,7 @@
 // The browser only guides and takes pictures. It aims past the server's limits (the `guide`
 // numbers from the challenge), so the pictures it takes pass on the server, which measures
 // them again with its own detector and decides.
-import { descriptorDistance, eyeAspectRatio, headYaw, plainDescriptor, turnDirection } from './face-metrics.js';
+import { descriptorDistance, eyeAspectRatio, headPitch, headYaw, plainDescriptor, turnDirection } from './face-metrics.js';
 
 export { descriptorDistance };
 
@@ -27,7 +27,7 @@ export const HINTS = {
     right: 'Turn your head slowly to your right.',
     front: 'Now look straight at the camera.',
     blink: 'Keep looking at the camera and blink once, slowly.',
-    face_camera: 'Face the camera.',
+    face_camera: 'Face the camera with your head level, then blink.',
     done: 'Checking your scan…',
 };
 
@@ -42,7 +42,7 @@ const median = (values) => {
  *
  * @param {object} challenge
  * @param {string[]} challenge.steps 'left', 'right', 'front', 'blink', in order
- * @param {{min_turn: number, max_front_yaw: number, max_blink_yaw: number, blink_ear_ratio: number, reopen_ear_ratio: number}} challenge.guide
+ * @param {{min_turn: number, max_front_yaw: number, max_blink_yaw: number, max_blink_pitch: number, blink_ear_ratio: number, reopen_ear_ratio: number}} challenge.guide
  * @param {number} frontPictures Pictures to take facing the front (the server takes 1 to 3)
  */
 export function createTracker(challenge, frontPictures = 2) {
@@ -52,7 +52,9 @@ export function createTracker(challenge, frontPictures = 2) {
     let taken = 0;
     let sinceLast = Infinity;
     const frontEars = [];
+    const frontPitches = [];
     let openEyes = null;
+    let openPitch = null;
     let blinkPhase = 'open'; // open -> waiting -> closed
 
     const advance = () => {
@@ -66,11 +68,12 @@ export function createTracker(challenge, frontPictures = 2) {
         get step() { return steps[index] ?? null; },
         get done() { return index >= steps.length; },
         get openEyes() { return openEyes; },
+        get openPitch() { return openPitch; },
         /** Share of the steps finished, from 0 to 1. */
         get progress() { return Math.min(1, index / steps.length); },
 
         /**
-         * @param {{faceCount: number, yaw: number, ear: number}} sample
+         * @param {{faceCount: number, yaw: number, pitch: number, ear: number}} sample
          * @returns {{capture: boolean, hint: string}} Whether to take a picture of this very frame
          */
         feed(sample) {
@@ -97,10 +100,12 @@ export function createTracker(challenge, frontPictures = 2) {
                 // Pictures a few samples apart, so they aren't the same instant
                 if (streak >= HOLD_SAMPLES + 1 && sinceLast >= 3) {
                     frontEars.push(sample.ear);
+                    frontPitches.push(sample.pitch);
                     taken++;
                     sinceLast = 0;
                     if (taken >= frontPictures) {
                         openEyes = median(frontEars);
+                        openPitch = median(frontPitches);
                         advance();
                     }
                     return { capture: true, hint: 'front' };
@@ -108,8 +113,10 @@ export function createTracker(challenge, frontPictures = 2) {
                 return { capture: false, hint: 'front' };
             }
 
-            // Blink: eyes open, then closed, then open again, facing the camera
-            if (Math.abs(sample.yaw) > guide.max_blink_yaw) {
+            // Blink: eyes open, then closed, then open again, facing the camera. Looking down or
+            // up narrows the eyes in the picture too, so the head must stay as level as it was
+            // for the front pictures.
+            if (Math.abs(sample.yaw) > guide.max_blink_yaw || Math.abs(sample.pitch - openPitch) > guide.max_blink_pitch) {
                 return { capture: false, hint: 'face_camera' };
             }
             const open = sample.ear >= openEyes * guide.reopen_ear_ratio;
@@ -186,9 +193,9 @@ async function measure(canvas, inputSize) {
     const faces = await faceapi
         .detectAllFaces(canvas, new faceapi.TinyFaceDetectorOptions({ inputSize, scoreThreshold: LIVE_SCORE_THRESHOLD }))
         .withFaceLandmarks();
-    if (faces.length === 0) return { faceCount: 0, yaw: 0, ear: 0 };
+    if (faces.length === 0) return { faceCount: 0, yaw: 0, pitch: 0, ear: 0 };
     const points = mainFace(faces).landmarks.positions;
-    return { faceCount: faceCount(faces), yaw: headYaw(points), ear: eyeAspectRatio(points) };
+    return { faceCount: faceCount(faces), yaw: headYaw(points), pitch: headPitch(points), ear: eyeAspectRatio(points) };
 }
 
 /** The fingerprint of the one face in a picture, or null. */
@@ -242,7 +249,7 @@ export async function runChallenge({ video, challenge, frontPictures = 2, withDe
             frames.push({
                 step,
                 image_base64: canvas.toDataURL('image/jpeg', 0.8),
-                measures: { face_count: 1, yaw: round(sample.yaw), ear: round(sample.ear), descriptor: null },
+                measures: { face_count: 1, yaw: round(sample.yaw), pitch: round(sample.pitch), ear: round(sample.ear), descriptor: null },
             });
         }
         onHint(hint, tracker.step, tracker.progress);

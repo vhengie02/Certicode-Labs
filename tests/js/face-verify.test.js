@@ -6,20 +6,24 @@ import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { descriptorDistance, eyeAspectRatio, faceMeasures, headYaw, plainDescriptor, turnDirection } from '../../public/js/face-metrics.js';
+import { descriptorDistance, eyeAspectRatio, faceMeasures, headPitch, headYaw, plainDescriptor, turnDirection } from '../../public/js/face-metrics.js';
 import { createTracker, HINTS, HOLD_SAMPLES, livePace, LIVE_INPUT_SIZE, SAMPLE_MS } from '../../public/js/face-challenge.js';
-import { analyzeJpeg, mainFace, NETS } from '../../lib/face-verify/analyzer.js';
+import { analyzeJpeg, detectionPasses, mainFace, NETS } from '../../lib/face-verify/analyzer.js';
 import { createAnalyzeHandler, MAX_FRAME_BYTES, MAX_FRAMES } from '../../lib/face-verify/handler.js';
 import { UnreadablePicture } from '../../lib/face-count/detector.js';
 
 const fixture = (name) => readFileSync(new URL(`../fixtures/camera/${name}.jpg`, import.meta.url));
 
-/** 68 landmark points of a face: jaw from x 100 to 300, nose tip at noseX, eyes open by `open`. */
-function landmarks({ noseX = 200, open = 10 } = {}) {
+/**
+ * 68 landmark points of a face: jaw from x 100 to 300, eye corners at y 100, nose tip at
+ * (noseX, noseY), chin at y chinY, eyes open by `open`.
+ */
+function landmarks({ noseX = 200, noseY = 180, chinY = 260, open = 10 } = {}) {
     const points = Array.from({ length: 68 }, () => ({ x: 200, y: 200 }));
     points[0] = { x: 100, y: 150 };
     points[16] = { x: 300, y: 150 };
-    points[30] = { x: noseX, y: 180 };
+    points[8] = { x: 200, y: chinY };
+    points[30] = { x: noseX, y: noseY };
     const eye = (outerX, step) => [
         { x: outerX, y: 100 },
         { x: outerX + step, y: 100 - open / 2 },
@@ -50,6 +54,17 @@ test('head turn: 0 facing the camera, positive toward the student\'s left (right
     assert.equal(headYaw(flat), 0, 'a face with no width is not turned');
 });
 
+test('head nod: the nose tip\'s place between the eye corners and the chin', () => {
+    // Eye corners at y 100, chin at 260: a nose tip at 180 is half way down
+    assert.equal(headPitch(landmarks()), 0.5);
+    assert.ok(headPitch(landmarks({ noseY: 200 })) > 0.5, 'looking down brings the nose tip toward the chin');
+    assert.ok(headPitch(landmarks({ noseY: 160 })) < 0.5, 'looking up brings it toward the eyes');
+    // Closing the eyes moves the lids, not the corners, the nose or the chin
+    assert.equal(headPitch(landmarks({ open: 0 })), headPitch(landmarks({ open: 10 })));
+    assert.equal(headPitch(landmarks({ chinY: 100 })), 0, 'a face with no height is not nodding');
+    assert.equal(headPitch(landmarks({ noseY: 400 })), 1, 'clamped');
+});
+
 test('eye aspect ratio: eye height over width, falling as the eyes close', () => {
     assert.equal(eyeAspectRatio(landmarks({ open: 10 })), 10 / 30);
     assert.equal(eyeAspectRatio(landmarks({ open: 3 })), 3 / 30);
@@ -70,14 +85,15 @@ test('fingerprints: euclidean distance, plain arrays rounded for JSON', () => {
 
     const measured = faceMeasures({ landmarks: { positions: landmarks({ noseX: 230 }) }, descriptor: a });
     assert.equal(measured.yaw, 0.3);
+    assert.equal(measured.pitch, 0.5);
     assert.equal(measured.descriptor.length, 128);
     assert.equal(faceMeasures({ landmarks: { positions: landmarks() } }).descriptor, null);
 });
 
 // --- The browser's step tracker ------------------------------------------------------------
 
-const GUIDE = { min_turn: 0.4, max_front_yaw: 0.12, max_blink_yaw: 0.2, blink_ear_ratio: 0.8, reopen_ear_ratio: 0.9 };
-const sample = (yaw, ear = 0.3, faceCount = 1) => ({ faceCount, yaw, ear });
+const GUIDE = { min_turn: 0.4, max_front_yaw: 0.12, max_blink_yaw: 0.2, max_blink_pitch: 0.05, blink_ear_ratio: 0.8, reopen_ear_ratio: 0.9 };
+const sample = (yaw, ear = 0.3, faceCount = 1, pitch = 0.5) => ({ faceCount, yaw, pitch, ear });
 
 /** Feed samples and return the steps a picture was taken for, in order. */
 function run(tracker, samples) {
@@ -124,6 +140,26 @@ test('takes the front pictures a few samples apart, then a blink: open, closed, 
     assert.equal(tracker.done, true);
     assert.equal(tracker.progress, 1);
     assert.equal(tracker.feed(sample(0)).hint, 'done');
+});
+
+test('looking down and back up is not a blink: the head must stay level with the front pictures', () => {
+    const tracker = createTracker({ steps: ['left', 'front', 'blink'], guide: GUIDE }, 2);
+    run(tracker, Array(HOLD_SAMPLES).fill(sample(0.6)));
+    run(tracker, Array(6).fill(sample(0, 0.3, 1, 0.5)));
+    assert.equal(tracker.step, 'blink');
+    assert.equal(tracker.openPitch, 0.5);
+    assert.deepEqual(run(tracker, [sample(0, 0.3)]), ['blink'], 'the open-eyes picture');
+
+    // Nodding down, then up: the eyes read narrower, but the head moved, so no picture
+    for (const pitch of [0.58, 0.42]) {
+        assert.deepEqual(tracker.feed(sample(0, 0.15, 1, pitch)), { capture: false, hint: 'face_camera' });
+    }
+    assert.deepEqual(run(tracker, Array(5).fill(sample(0, 0.3))), []);
+    assert.equal(tracker.done, false);
+
+    // A blink with the head level still counts, within the guide's small allowance
+    assert.deepEqual(run(tracker, [sample(0, 0.15, 1, 0.53), sample(0, 0.3, 1, 0.48)]), ['blink', 'blink']);
+    assert.equal(tracker.done, true);
 });
 
 test('the blink step looks as often as the detector can, so a short blink is not missed', () => {
@@ -187,12 +223,13 @@ test('takes as many pictures per step as the server accepts (App\\Support\\FaceL
     const constant = (name) => Number(php.match(new RegExp(`const ${name} = ([\\d.]+);`))[1]);
     assert.ok(GUIDE.min_turn > constant('MIN_TURN'));
     assert.ok(GUIDE.max_front_yaw < constant('MAX_FRONT_YAW'));
+    assert.ok(GUIDE.max_blink_pitch < constant('MAX_BLINK_PITCH'));
 });
 
 // --- The HTTP handler ----------------------------------------------------------------------
 
 const JPEG = Buffer.from([0xFF, 0xD8, 0xFF, 0xE0, 0, 0]);
-const MEASURES = { faceCount: 1, lowLight: false, yaw: 0.1, ear: 0.3, descriptor: Array(128).fill(0.05) };
+const MEASURES = { faceCount: 1, lowLight: false, yaw: 0.1, pitch: 0.5, ear: 0.3, descriptor: Array(128).fill(0.05) };
 
 function call(options = {}) {
     const { method = 'POST', auth = 'Bearer s3cret', body = { frames: [JPEG.toString('base64')] }, analyze } = options;
@@ -215,7 +252,7 @@ test('measures each picture in order for a caller with the secret', async () => 
     const result = await call({ body: { frames: [JPEG.toString('base64'), Buffer.concat([JPEG, Buffer.from([1])]).toString('base64')] } });
     assert.equal(result.status, 200);
     assert.equal(result.body.frames.length, 2);
-    assert.deepEqual(result.body.frames[0], { face_count: 1, low_light: false, yaw: 0.1, ear: 0.3, descriptor: MEASURES.descriptor });
+    assert.deepEqual(result.body.frames[0], { face_count: 1, low_light: false, yaw: 0.1, pitch: 0.5, ear: 0.3, descriptor: MEASURES.descriptor });
     assert.deepEqual([...result.calls[1]], [...JPEG, 1]);
 });
 
@@ -286,9 +323,29 @@ test('picks the student\'s face the way countFaces() does', () => {
 test('measures no face in the faceless test pictures', { timeout: 120_000 }, async () => {
     for (const name of ['camera-frame', 'blank-camera-frame']) {
         const measured = await analyzeJpeg(fixture(name));
-        assert.deepEqual(measured, { faceCount: 0, lowLight: false, yaw: null, ear: null, descriptor: null }, name);
+        assert.deepEqual(measured, { faceCount: 0, lowLight: false, yaw: null, pitch: null, ear: null, descriptor: null }, name);
     }
     await assert.rejects(analyzeJpeg(Buffer.from([0xFF, 0xD8, 0xFF, 0x00])), UnreadablePicture);
+});
+
+test('a face the plain picture misses is looked for again in a lifted picture, and a brightened one in a dim room', () => {
+    const picture = { width: 2, height: 1, data: new Uint8ClampedArray([90, 90, 90, 255, 110, 110, 110, 255]) };
+    const names = (lowLight) => detectionPasses(picture, lowLight).map((pass) => pass.name);
+    assert.deepEqual(names(false), ['plain', 'enhanced']);
+    assert.deepEqual(names(true), ['plain', 'enhanced', 'brightened']);
+
+    // The same passes and thresholds as the lab's server face count (lib/face-count/detector.js)
+    const passes = Object.fromEntries(detectionPasses(picture, true).map((pass) => [pass.name, pass]));
+    assert.equal(passes.plain.picture(), picture);
+    assert.equal(passes.plain.minConfidence, 0.15);
+    assert.equal(passes.enhanced.minConfidence, 0.2);
+    assert.equal(passes.brightened.minConfidence, 0.4);
+    for (const name of ['enhanced', 'brightened']) {
+        const lifted = passes[name].picture();
+        assert.equal(lifted.width, 2);
+        assert.notDeepEqual([...lifted.data], [...picture.data], `${name} is a changed copy`);
+        assert.deepEqual([...picture.data], [90, 90, 90, 255, 110, 110, 110, 255], 'the plain picture is left as it was');
+    }
 });
 
 // The repository holds no photos of people. To check the measures on real faces, point

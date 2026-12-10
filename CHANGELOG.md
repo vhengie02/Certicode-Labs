@@ -1,5 +1,11 @@
 # Changelog
 
+## 2026-12-10
+
+- Face scan: looking down or up and back no longer passes the blink step. A nod narrows the eyes in the picture just as a blink does, and nothing measured the head's nod. `headPitch()` in `public/js/face-metrics.js` now measures it: the nose tip's place between the eye corners and the chin. The blink pictures must stay within 0.07 of the front pictures' nod on the server (`FaceLiveness::MAX_BLINK_PITCH`, about 15 degrees). The browser aims for 0.05 and shows "Face the camera with your head level, then blink." while the head is tilted.
+- Face scan: in a dim room a picture whose face the server missed failed with "nobody else in the picture", as if a second person were in view. The face scan function (`lib/face-verify/analyzer.js`) now looks again in a lifted picture and, in a dim room, a brightened one, the same passes the lab's face count uses. A picture with no face now fails with its own reason, `no_face`, and its own message. A failed scan logs its reason and the face count of each picture.
+- Not logged before: PR #56 made a blink count sooner. A closed eye reads at 85% of the open eyes on the server (was 80%) and 80% in the browser (was 72%), since webcam landmarks rarely shut the eye fully. The browser also checks the camera without a pause during the blink step, at 320 px instead of 416.
+
 ## 2026-12-05
 
 - VS Code extension 1.11.7 flags short pastes. Before, a paste under 25 characters counted as typing and was never checked against the clipboard, so pasting an 18-character access code raised no flag while a 32-character URL did. Now an insert from 8 characters, not counting whitespace, is flagged when it matches the clipboard, and its characters no longer count toward the student's typing speed. Shorter text, such as a copied name or keyword, still counts as typing. The same exceptions apply as for longer pastes: starter code, the student's own code and a teammate's chat message are not flagged. The server already accepted pastes of any length, so it is unchanged. `min_version` stays at 1.11.4, so no one has to update.
