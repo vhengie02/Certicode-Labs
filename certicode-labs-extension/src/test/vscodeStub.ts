@@ -9,8 +9,11 @@ const path = require('path');
 
 export const shown: { level: string; message: string }[] = [];
 
-/** What the next warning dialog answers, and what the clipboard holds. Tests set these. */
-export const stubState: { warningAnswer: string | undefined; clipboard: string } = {
+/**
+ * What the next warning dialog answers, and what the clipboard holds. Tests set these. A
+ * clipboard of undefined can't be read, as in some remote and web setups.
+ */
+export const stubState: { warningAnswer: string | undefined; clipboard: string | undefined } = {
     warningAnswer: undefined,
     clipboard: '',
 };
@@ -76,6 +79,14 @@ export const watcher: { onDidCreate?: (uri: unknown) => void; onDidChange?: (uri
 
 const listener = () => ({ dispose: () => undefined });
 
+/** The drop and paste providers registered last, so tests can drop or paste as VS Code would. */
+export const transferProviders: { drop?: any; paste?: any } = {};
+
+/** A DataTransfer holding plain text, as VS Code passes to drop and paste providers. */
+export function plainTextTransfer(text: string) {
+    return { get: (mime: string) => (mime === 'text/plain' ? { asString: async () => text } : undefined) };
+}
+
 class RelativePattern {
     constructor(public readonly base: unknown, public readonly pattern: string) {}
 }
@@ -89,6 +100,10 @@ export const vscodeStub: any = {
     TextDocumentChangeReason: { Undo: 1, Redo: 2 },
     ConfigurationTarget: { Global: 1, Workspace: 2, WorkspaceFolder: 3 },
     extensions: { getExtension: () => undefined },
+    languages: {
+        registerDocumentDropEditProvider: (_selector: unknown, provider: any) => { transferProviders.drop = provider; return listener(); },
+        registerDocumentPasteEditProvider: (_selector: unknown, provider: any) => { transferProviders.paste = provider; return listener(); },
+    },
     commands: { executeCommand: async () => undefined },
     window: {
         showInformationMessage: record('info'),
@@ -145,7 +160,14 @@ export const vscodeStub: any = {
             delete: async (uri: Uri) => { files.delete(uri.fsPath); },
         },
     },
-    env: { clipboard: { readText: async () => stubState.clipboard } },
+    env: {
+        clipboard: {
+            readText: async () => {
+                if (stubState.clipboard === undefined) { throw new Error('The clipboard is not available'); }
+                return stubState.clipboard;
+            },
+        },
+    },
 };
 
 /** A Memento that keeps values in memory, like the extension's globalState. */

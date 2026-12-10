@@ -78,8 +78,9 @@ Instructors configure lab accessibility independently of participation mode (Sol
 * **WPM Behavioral Baseline**: Tracks continuous typing speed over rolling time windows.
 * **Smart Paste Anomaly Detection**:
   * **Suppression Rule A**: Ignores paste if content matches the lab's starter files, or is the student's own code: already in the same file, in an open lab file, or cut from one of them earlier in the attempt.
-  * **Suppression Rule B**: Ignores paste if content matches recent snippets from the active team chat.
-  * **Clipboard Check**: Flags a remaining paste to the instructor panel, without interrupting the student, only if the inserted text is on the clipboard. These rules are deterministic; no AI reviews a paste.
+  * **Suppression Rule B**: Ignores paste if content matches a teammate's recent message in the active team chat. The student's own messages don't count, so pasting outside code into chat first doesn't excuse it.
+  * **Paste and Drop Check**: Flags a remaining paste to the instructor panel only if the inserted text was really pasted or dropped: the editor announced the paste or drop (text dragged in from a browser never touches the clipboard), or the text is on the clipboard. A paste at several cursors at once is checked as one paste. These rules are deterministic; no AI reviews a paste.
+  * **Added File Check**: Flags a code file of 5 or more lines that appears in the lab folder without being written in the editor, such as one copied in from the file explorer, downloaded, or written by another program. Added files are sent with the lab, so a whole pasted file would otherwise go unflagged. Files a teammate shares and copies of the student's own lab files are not flagged.
   * **Large Insert Check**: Flags 100 or more characters of code that arrive without being typed or pasted, such as from an AI tool. Blocks that arrive within a few seconds count as one insert. Generated code and large snippets can also raise it, so the flag is medium severity.
 * **Focus-Lost Tracking**: Hooks OS-level VS Code window focus (`onDidChangeWindowState`), ignoring sidebar tab switches and the extension's own modal dialogs (native windows on Windows).
 
@@ -242,7 +243,7 @@ php artisan schedule:work
 The companion extension enables students to code in their native VS Code editor with starter files, live task checklists, diff pill counters, and proctoring telemetry.
 
 ### Installing Pre-built VSIX
-The pre-compiled extension package (**v1.11.7**) is maintained in `public/downloads/certicode-labs.vsix`:
+The pre-compiled extension package (**v1.11.8**) is maintained in `public/downloads/certicode-labs.vsix`:
 
 ```bash
 code --install-extension public/downloads/certicode-labs.vsix --force

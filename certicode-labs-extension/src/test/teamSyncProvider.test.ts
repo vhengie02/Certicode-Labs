@@ -39,7 +39,7 @@ function provider() {
     p._view = { webview: { postMessage: (message: any) => { posted.push(message); } } };
     p.recordActivity = () => undefined;
     p.sendTelemetry = async (type: string, payload: any) => { sent.push({ type, payload }); };
-    p.matchesClipboard = async () => true;
+    p.pasteSource = async () => 'paste';
     p.makeRequest = async (method: string, path: string, body?: any) => {
         requests.push({ method, path, body });
         return { status: 200, body: JSON.stringify({ enabled: false }) };

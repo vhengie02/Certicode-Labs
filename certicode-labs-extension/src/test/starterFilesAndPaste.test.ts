@@ -1,4 +1,4 @@
-import { fakeSecrets, files, memento, shown, stubState, vscodeStub } from './vscodeStub';
+import { fakeSecrets, files, memento, plainTextTransfer, shown, stubState, transferProviders, vscodeStub, watcher } from './vscodeStub';
 import { SidebarProvider } from '../sidebarProvider';
 // eslint-disable-next-line @typescript-eslint/no-var-requires
 const { test, beforeEach } = require('node:test');
@@ -198,10 +198,14 @@ function recording(state = memento()) {
     return { p, sent };
 }
 
-async function pasteWithChat(paste: string, chat: string) {
+const STUDENT_ID = 7;
+const TEAMMATE_ID = 8;
+
+async function pasteWithChat(paste: string, chat: string, author = TEAMMATE_ID) {
     const { p, sent } = recording();
     p.recordActivity = () => undefined;
-    p._recentChatSnippets = [chat];
+    p._lastSessionData.current_user = { id: STUDENT_ID };
+    p._recentChatSnippets = [{ text: chat, userId: author }];
     stubState.clipboard = paste;
     p.handleDocumentChange({
         document: { uri: { scheme: 'file', fsPath: '/workspace/Main.java' }, fileName: '/workspace/Main.java', isDirty: true, getText: () => '' },
@@ -504,6 +508,188 @@ test('a short paste of the student\'s own code is not flagged', async () => {
     assert.strictEqual((await flagged()).length, 0);
 });
 
+test('code the student put in chat themself is still flagged when pasted', async () => {
+    assert.strictEqual((await pasteWithChat(SOLUTION, SOLUTION.trim(), STUDENT_ID)).length, 1);
+});
+
+test('chat messages from the server reach paste checks with their author', async () => {
+    const { p } = recording();
+    p.handleIncomingWsChat({ user_id: TEAMMATE_ID, message: 'look at this', code_snippet: SOLUTION });
+    assert.deepStrictEqual(p._recentChatSnippets.map((s: any) => s.userId), [TEAMMATE_ID, TEAMMATE_ID]);
+});
+
+/** Fire one change event holding several changes, as several cursors make. */
+function editAtCursors(p: any, doc: any, changes: { rangeOffset: number; text: string }[]) {
+    // VS Code lists the changes from the end of the document back, so earlier offsets stay true
+    const ordered = [...changes].sort((a, b) => b.rangeOffset - a.rangeOffset);
+    for (const change of ordered) {
+        doc.text = doc.text.slice(0, change.rangeOffset) + change.text + doc.text.slice(change.rangeOffset);
+    }
+    p.handleDocumentChange({
+        document: doc,
+        contentChanges: ordered.map(change => ({ ...change, rangeLength: 0 })),
+        reason: undefined,
+    });
+}
+
+const THREE_LINES = ['int total = 0;', 'total += price;', 'return total;'];
+
+test('a paste spread over several cursors, a line each, is flagged once', async () => {
+    const { p, flagged } = pasteRecorder();
+    const doc = openDocument('/workspace/Main.java', '\n\n\n');
+    p.rememberDocumentText(doc);
+    stubState.clipboard = THREE_LINES.join('\r\n');
+
+    editAtCursors(p, doc, THREE_LINES.map((text, line) => ({ rangeOffset: line, text })));
+
+    const flags = await flagged();
+    assert.strictEqual(flags.length, 1);
+    assert.strictEqual(p._totalKeystrokes, 0);
+    assert.ok(THREE_LINES.every(line => flags[0].payload.snippet.includes(line)));
+});
+
+test('the same paste at several cursors is flagged once', async () => {
+    const { p, flagged } = pasteRecorder();
+    const doc = openDocument('/workspace/Main.java', '\n\n');
+    p.rememberDocumentText(doc);
+    stubState.clipboard = SOLUTION;
+
+    editAtCursors(p, doc, [0, 1, 2].map(rangeOffset => ({ rangeOffset, text: SOLUTION })));
+
+    assert.strictEqual((await flagged()).length, 1);
+});
+
+test('typing at several cursors is counted as typing, not flagged', async () => {
+    const { p, flagged } = pasteRecorder();
+    const doc = openDocument('/workspace/Main.java', '\n\n\n\n\n\n\n\n\n');
+    p.rememberDocumentText(doc);
+    stubState.clipboard = 'xxxxxxxxxx';
+
+    editAtCursors(p, doc, Array.from({ length: 10 }, (_, line) => ({ rangeOffset: line, text: 'x' })));
+
+    assert.strictEqual((await flagged()).length, 0);
+    assert.strictEqual(p._totalKeystrokes, 10);
+});
+
+test('a paste that brings an import with it is still flagged', async () => {
+    const { p, flagged } = pasteRecorder();
+    const doc = openDocument('/workspace/Main.java', 'class Main {\n}\n');
+    p.rememberDocumentText(doc);
+    stubState.clipboard = SOLUTION;
+
+    editAtCursors(p, doc, [
+        { rangeOffset: 0, text: 'import java.util.List;\n' },
+        { rangeOffset: 'class Main {\n'.length, text: SOLUTION },
+    ]);
+
+    assert.strictEqual((await flagged()).length, 1);
+});
+
+test('starter code pasted at several cursors is not flagged', async () => {
+    const { p, flagged } = pasteRecorder();
+    const starter = 'public int add(int a, int b) { return a + b; }';
+    p._lastSessionData.laboratory.starter_files = [{ name: 'Main.java', content: starter }];
+    const doc = openDocument('/workspace/Main.java', '\n');
+    p.rememberDocumentText(doc);
+    stubState.clipboard = starter;
+
+    editAtCursors(p, doc, [0, 1].map(rangeOffset => ({ rangeOffset, text: starter })));
+
+    assert.strictEqual((await flagged()).length, 0);
+});
+
+/** A provider listening for drops and pastes, as it does once the sidebar opens. */
+function transferRecorder() {
+    const recorded = pasteRecorder();
+    recorded.p.setupWorkspaceWatchers();
+    return recorded;
+}
+
+test('code dragged in from a browser is flagged, though it never touched the clipboard', async () => {
+    const { p, flagged } = transferRecorder();
+    const doc = openDocument('/workspace/Main.java', '');
+    p.rememberDocumentText(doc);
+    stubState.clipboard = 'something else';
+
+    await transferProviders.drop.provideDocumentDropEdits(doc, {}, plainTextTransfer(SOLUTION), {});
+    edit(p, doc, 0, 0, SOLUTION);
+
+    const flags = await flagged();
+    assert.strictEqual(flags.length, 1);
+    assert.strictEqual(flags[0].payload.source, 'drop');
+});
+
+test('a short drop is flagged too, and not counted as typing', async () => {
+    const { p, flagged } = transferRecorder();
+    const doc = openDocument('/workspace/Main.java', '');
+    p.rememberDocumentText(doc);
+
+    await transferProviders.drop.provideDocumentDropEdits(doc, {}, plainTextTransfer(SHORT_PASTE), {});
+    edit(p, doc, 0, 0, SHORT_PASTE);
+
+    assert.strictEqual((await flagged()).length, 1);
+    assert.strictEqual(p._totalKeystrokes, 0);
+});
+
+test('a drop leaves the editor to insert the text', async () => {
+    transferRecorder();
+    const doc = openDocument('/workspace/Main.java', '');
+    assert.strictEqual(await transferProviders.drop.provideDocumentDropEdits(doc, {}, plainTextTransfer(SOLUTION), {}), undefined);
+    assert.strictEqual(await transferProviders.paste.provideDocumentPasteEdits(doc, [], plainTextTransfer(SOLUTION), {}, {}), undefined);
+});
+
+test('a VS Code that refuses the paste listener still watches the lab folder', async () => {
+    const languages = vscodeStub.languages;
+    vscodeStub.languages = { ...languages, registerDocumentPasteEditProvider: () => { throw new Error('not supported'); } };
+    try {
+        const { p } = pasteRecorder();
+        watcher.onDidCreate = undefined;
+        p.setupWorkspaceWatchers();
+        assert.ok(watcher.onDidCreate);
+        assert.ok(p._workspaceDisposables.length > 0);
+    } finally {
+        vscodeStub.languages = languages;
+    }
+});
+
+test('a paste is flagged when the clipboard cannot be read', async () => {
+    const { p, flagged } = transferRecorder();
+    const doc = openDocument('/workspace/Main.java', '');
+    p.rememberDocumentText(doc);
+    stubState.clipboard = undefined;
+
+    await transferProviders.paste.provideDocumentPasteEdits(doc, [], plainTextTransfer(SOLUTION), {}, {});
+    edit(p, doc, 0, 0, SOLUTION);
+
+    const flags = await flagged();
+    assert.strictEqual(flags.length, 1);
+    assert.strictEqual(flags[0].payload.source, 'paste');
+});
+
+test('a drop of the student\'s own code is not flagged', async () => {
+    const { p, flagged } = transferRecorder();
+    const doc = openDocument('/workspace/Main.java', `class Main {\n${OWN_METHOD}}\n`);
+    p.rememberDocumentText(doc);
+
+    await transferProviders.drop.provideDocumentDropEdits(doc, {}, plainTextTransfer(OWN_METHOD), {});
+    edit(p, doc, doc.text.lastIndexOf('}'), 0, OWN_METHOD);
+
+    assert.strictEqual((await flagged()).length, 0);
+});
+
+test('a drop into another file does not flag what is typed here', async () => {
+    const { p, flagged } = transferRecorder();
+    const other = openDocument('/workspace/Helper.java', '');
+    const doc = openDocument('/workspace/Main.java', '');
+    p.rememberDocumentText(doc);
+    stubState.clipboard = 'something else';
+
+    await transferProviders.drop.provideDocumentDropEdits(other, {}, plainTextTransfer(SHORT_PASTE), {});
+    edit(p, doc, 0, 0, SHORT_PASTE);
+
+    assert.strictEqual((await flagged()).length, 0);
+});
+
 test('keeping files that differ from the starter code tells the instructor', async () => {
     const { p, sent } = recording();
     files.set('/workspace/Main.java', SOLUTION);
@@ -590,6 +776,112 @@ test('a small outside change is not reported', async () => {
     await p.reportExternalFileChanges();
 
     assert.strictEqual(sent.filter(s => s.type === 'external_file_change').length, 0);
+});
+
+/** Put a file in the lab folder from outside the editor, and fire the watcher as VS Code would. */
+function addOnDisk(path: string, content: string) {
+    files.set(path, content);
+    watcher.onDidCreate?.(vscodeStub.Uri.file(path));
+}
+
+/** A provisioned provider that is watching the lab folder. */
+async function watching() {
+    const recorded = await provisioned();
+    recorded.p.setupWorkspaceWatchers();
+    // The disk check runs on a timer; the tests run it themselves
+    recorded.p.scheduleDiskCheck = () => undefined;
+    return recorded;
+}
+
+const externalChanges = (sent: any[]) => sent.filter(s => s.type === 'external_file_change');
+
+test('a code file copied into the lab folder is reported', async () => {
+    const { p, sent } = await watching();
+
+    addOnDisk('/workspace/Solution.java', SOLUTION);
+    await p.reportExternalFileChanges();
+
+    const [change] = externalChanges(sent);
+    assert.strictEqual(change.payload.file, 'Solution.java');
+    assert.strictEqual(change.payload.added, true);
+    assert.ok(change.payload.changed_lines >= 12);
+});
+
+test('a copied file is reported once', async () => {
+    const { p, sent } = await watching();
+
+    addOnDisk('/workspace/Solution.java', SOLUTION);
+    await p.reportExternalFileChanges();
+    await p.reportExternalFileChanges();
+
+    assert.strictEqual(externalChanges(sent).length, 1);
+});
+
+test('a new empty file is not reported, but code written into it from outside is', async () => {
+    const { p, sent } = await watching();
+
+    addOnDisk('/workspace/Helper.java', '');
+    await p.reportExternalFileChanges();
+    assert.strictEqual(externalChanges(sent).length, 0);
+
+    files.set('/workspace/Helper.java', SOLUTION);
+    await p.reportExternalFileChanges();
+    assert.strictEqual(externalChanges(sent).length, 1);
+});
+
+test('a file the editor saved into the lab folder is not reported', async () => {
+    const { p, sent } = await watching();
+
+    p.rememberSavedFile({ fileName: '/workspace/Helper.java', getText: () => SOLUTION });
+    addOnDisk('/workspace/Helper.java', SOLUTION);
+    await p.reportExternalFileChanges();
+
+    assert.strictEqual(externalChanges(sent).length, 0);
+});
+
+test('a copy of the student\'s own lab file is not reported', async () => {
+    const { p, sent } = await watching();
+    files.set('/workspace/Main.java', SOLUTION);
+    p.rememberSavedFile({ fileName: '/workspace/Main.java', getText: () => SOLUTION });
+
+    addOnDisk('/workspace/Main copy.java', SOLUTION);
+    await p.reportExternalFileChanges();
+
+    assert.strictEqual(externalChanges(sent).length, 0);
+});
+
+test('a file a teammate shares is not reported', async () => {
+    const { p, sent } = await watching();
+    p._teamSyncHost = { wroteFile: (uri: any) => uri.fsPath === '/workspace/Shared.java', nameOf: () => undefined };
+
+    addOnDisk('/workspace/Shared.java', SOLUTION);
+    await p.reportExternalFileChanges();
+
+    assert.strictEqual(externalChanges(sent).length, 0);
+});
+
+test('notes, backups and files outside the lab folder are not reported', async () => {
+    const { p, sent } = await watching();
+
+    addOnDisk('/workspace/notes.txt', SOLUTION);
+    addOnDisk('/workspace/.certicode/previous/Main.java', SOLUTION);
+    addOnDisk('/workspace/build/Main.java', SOLUTION);
+    addOnDisk('/elsewhere/Main.java', SOLUTION);
+    await p.reportExternalFileChanges();
+
+    assert.strictEqual(externalChanges(sent).length, 0);
+});
+
+test('a file renamed in the editor is not reported as added', async () => {
+    const { p, sent } = await watching();
+    files.set('/workspace/Helper.java', SOLUTION);
+
+    files.delete('/workspace/Helper.java');
+    addOnDisk('/workspace/Utils.java', SOLUTION);
+    await p.handleRenamedFiles([{ oldUri: vscodeStub.Uri.file('/workspace/Helper.java'), newUri: vscodeStub.Uri.file('/workspace/Utils.java') }]);
+    await p.reportExternalFileChanges();
+
+    assert.strictEqual(externalChanges(sent).length, 0);
 });
 
 test('submitting sends pending typing figures and the latest diff first', async () => {

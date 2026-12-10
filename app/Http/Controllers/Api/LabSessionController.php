@@ -185,11 +185,15 @@ class LabSessionController extends Controller
             $metadata = $request->payload;
             $metadata['snippet'] = $snippet;
             $metadata = $this->boundedPayload($metadata, self::MAX_PASTE_PAYLOAD_BYTES);
+            // The extension says 'drop' for text dragged in from a browser or another app
+            $what = ($request->payload['source'] ?? null) === 'drop'
+                ? 'Code dragged into the editor from outside'
+                : 'Unusual external code paste detected';
 
             $this->recordAndBroadcastAnomaly($session, [
                 'type' => 'paste_anomaly',
                 'severity' => $pastedLen > 100 ? 'high' : 'medium',
-                'description' => 'Unusual external code paste detected ('.$pastedLen.' chars): '.Str::limit($snippet, 70),
+                'description' => $what.' ('.$pastedLen.' chars): '.Str::limit($snippet, 70),
                 'metadata' => $metadata,
             ]);
         }
@@ -210,11 +214,15 @@ class LabSessionController extends Controller
         if ($eventType === 'external_file_change' && $session->status === 'in_progress') {
             $lines = (int) ($request->payload['changed_lines'] ?? 0);
             $file = (string) ($request->payload['file'] ?? 'a lab file');
+            // A code file that appeared in the lab folder, copied in or written by another program
+            $added = ($request->payload['added'] ?? false) === true;
 
             $this->recordAndBroadcastAnomaly($session, [
                 'type' => 'external_file_change',
                 'severity' => $lines >= self::LARGE_EXTERNAL_CHANGE_LINES ? 'high' : 'medium',
-                'description' => Str::limit("{$lines} lines of {$file} changed outside the editor", 250),
+                'description' => Str::limit($added
+                    ? "{$file} ({$lines} lines of code) was added to the lab folder outside the editor"
+                    : "{$lines} lines of {$file} changed outside the editor", 250),
                 'metadata' => $this->boundedPayload($request->payload),
             ]);
         }
