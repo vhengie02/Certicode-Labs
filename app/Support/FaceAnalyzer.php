@@ -8,8 +8,8 @@ use Throwable;
 
 /**
  * Asks the face scan function (`api/face-analyze.js`) to measure a set of camera pictures:
- * for each, the number of faces and, for the student's face, its head turn (`yaw`), eye
- * openness (`ear`) and face fingerprint (`descriptor`). Laravel's PHP runtime can't decode
+ * for each, the number of faces and, for the student's face, its head turn (`yaw`) and nod
+ * (`pitch`), eye openness (`ear`) and face fingerprint (`descriptor`). Laravel's PHP runtime can't decode
  * images, so this runs beside it as a Vercel Node function, like ServerFaceCount.
  *
  * Gives null when the function can't answer: not set up, a timeout, an error or an answer that
@@ -19,7 +19,7 @@ final class FaceAnalyzer
 {
     /**
      * @param  list<CameraCheckFrame>  $frames  Readable pictures
-     * @return list<array{face_count: int, low_light: bool, yaw: float|null, ear: float|null, descriptor: list<float>|null}>|null
+     * @return list<array{face_count: int, low_light: bool, yaw: float|null, pitch: float|null, ear: float|null, descriptor: list<float>|null}>|null
      */
     public static function analyze(array $frames): ?array
     {
@@ -71,7 +71,7 @@ final class FaceAnalyzer
      * reads the browser's own measures (FaceScan falls back on those for a lab check).
      *
      * @param  array<string, mixed>  $frame
-     * @return array{face_count: int, low_light: bool, yaw: float|null, ear: float|null, descriptor: list<float>|null}|null
+     * @return array{face_count: int, low_light: bool, yaw: float|null, pitch: float|null, ear: float|null, descriptor: list<float>|null}|null
      */
     public static function measures(array $frame): ?array
     {
@@ -81,8 +81,11 @@ final class FaceAnalyzer
         }
 
         $yaw = $frame['yaw'] ?? null;
+        $pitch = $frame['pitch'] ?? null;
         $ear = $frame['ear'] ?? null;
-        if (($yaw !== null && (! is_numeric($yaw) || abs((float) $yaw) > 1)) || ($ear !== null && (! is_numeric($ear) || $ear < 0 || $ear > 2))) {
+        if (($yaw !== null && (! is_numeric($yaw) || abs((float) $yaw) > 1))
+            || ($pitch !== null && (! is_numeric($pitch) || $pitch < 0 || $pitch > 1))
+            || ($ear !== null && (! is_numeric($ear) || $ear < 0 || $ear > 2))) {
             return null;
         }
 
@@ -95,6 +98,7 @@ final class FaceAnalyzer
             'face_count' => $count,
             'low_light' => (bool) ($frame['low_light'] ?? false),
             'yaw' => $yaw === null ? null : (float) $yaw,
+            'pitch' => $pitch === null ? null : (float) $pitch,
             'ear' => $ear === null ? null : (float) $ear,
             'descriptor' => $descriptor === null ? null : array_map('floatval', $descriptor),
         ];

@@ -4,11 +4,14 @@
 // judges (App\Support\FaceLiveness). An ES module, so the browser and Node load the same file.
 
 // Points of the 68-point landmark layout (iBUG 300-W). 0 and 16 are the ends of the jaw line,
-// 30 is the tip of the nose, 36-41 and 42-47 go round each eye from its outer corner.
+// 8 is the chin, 30 is the tip of the nose, 36-41 and 42-47 go round each eye from its outer
+// corner.
 const JAW_START = 0;
 const JAW_END = 16;
+const CHIN = 8;
 const NOSE_TIP = 30;
 const EYES = [[36, 37, 38, 39, 40, 41], [42, 43, 44, 45, 46, 47]];
+const EYE_CORNERS = [36, 39, 42, 45];
 
 /** Length of a face fingerprint (face-api.js FaceRecognitionNet). */
 export const DESCRIPTOR_LENGTH = 128;
@@ -30,6 +33,22 @@ export function headYaw(points) {
     if (!(width > 0)) return 0;
     const yaw = ((nose.x - start.x) / width - 0.5) * 2;
     return Math.max(-1, Math.min(1, yaw));
+}
+
+/**
+ * How far the head is nodded, from 0 to 1: the nose tip's place between the line of the eye
+ * corners and the chin. Looking down brings the nose tip toward the chin (higher), looking up
+ * brings it toward the eyes (lower). It means something only next to the same face's own value
+ * facing the camera, about 0.3 to 0.5. The eye corners, unlike the lids, stay put in a blink.
+ *
+ * @param {{x: number, y: number}[]} points The 68 landmark positions
+ */
+export function headPitch(points) {
+    const eyeLine = EYE_CORNERS.reduce((sum, i) => sum + points[i].y, 0) / EYE_CORNERS.length;
+    const height = points[CHIN].y - eyeLine;
+    if (!(height > 0)) return 0;
+    const pitch = (points[NOSE_TIP].y - eyeLine) / height;
+    return Math.max(0, Math.min(1, pitch));
 }
 
 /** 'left' or 'right' (the student's own side) once the head is turned at least minTurn. */
@@ -72,7 +91,7 @@ export function plainDescriptor(descriptor) {
 }
 
 /**
- * The measures kept for one face: where it is turned, how open its eyes are, and its
+ * The measures kept for one face: where it is turned and nodded, how open its eyes are, and its
  * fingerprint when there is one.
  *
  * @param {{landmarks: {positions: {x: number, y: number}[]}, descriptor?: Float32Array}} face
@@ -81,6 +100,7 @@ export function faceMeasures(face) {
     const points = face.landmarks.positions;
     return {
         yaw: Math.round(headYaw(points) * 1e4) / 1e4,
+        pitch: Math.round(headPitch(points) * 1e4) / 1e4,
         ear: Math.round(eyeAspectRatio(points) * 1e4) / 1e4,
         descriptor: face.descriptor ? plainDescriptor(face.descriptor) : null,
     };

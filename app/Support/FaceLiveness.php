@@ -11,7 +11,9 @@ namespace App\Support;
  * fingerprints).
  *
  * The measures come from public/js/face-metrics.js: `yaw` from -1 to 1 (positive is the
- * student's own left), `ear` the eye aspect ratio (about 0.3 open, lower as the eyes close).
+ * student's own left), `pitch` the head's nod from 0 to 1 (higher looking down; compared only
+ * with the same scan's front pictures), `ear` the eye aspect ratio (about 0.3 open, lower as the
+ * eyes close).
  * The browser guides the student with stricter numbers (guide()), so a scan it sends passes
  * here even though the server measures with a different detector.
  */
@@ -33,6 +35,13 @@ final class FaceLiveness
 
     /** A blink is looked for in pictures facing roughly front. */
     public const MAX_BLINK_YAW = 0.3;
+
+    /**
+     * ...and with the head about as level as in the front pictures: nod at most this either way
+     * from theirs, about 15 degrees. Looking down or up narrows the eyes in the picture, so
+     * without it a nod down and back up read as a blink.
+     */
+    public const MAX_BLINK_PITCH = 0.07;
 
     /**
      * Closed: eye openness at most this share of the open eyes in the front pictures. Webcam
@@ -64,6 +73,7 @@ final class FaceLiveness
             'min_turn' => 0.4,
             'max_front_yaw' => 0.12,
             'max_blink_yaw' => 0.2,
+            'max_blink_pitch' => 0.05,
             'blink_ear_ratio' => 0.8,
             'reopen_ear_ratio' => 0.9,
         ];
@@ -96,7 +106,7 @@ final class FaceLiveness
 
     /**
      * @param  list<string>  $steps  The challenge's steps, in order
-     * @param  list<array{step: string, measures: array{face_count: int, yaw: float|null, ear: float|null, descriptor: list<float>|null}}>  $frames
+     * @param  list<array{step: string, measures: array{face_count: int, yaw: float|null, pitch: float|null, ear: float|null, descriptor: list<float>|null}}>  $frames
      * @return array{passed: bool, reason: string|null, message: string|null, descriptor: list<float>|null}
      */
     public static function judge(array $steps, array $frames): array
@@ -107,8 +117,11 @@ final class FaceLiveness
 
         foreach ($frames as $frame) {
             $m = $frame['measures'];
-            if ($m['face_count'] !== 1 || $m['yaw'] === null || $m['ear'] === null || $m['descriptor'] === null) {
+            if ($m['face_count'] > 1) {
                 return self::failed('face_count');
+            }
+            if ($m['face_count'] !== 1 || $m['yaw'] === null || ($m['pitch'] ?? null) === null || $m['ear'] === null || $m['descriptor'] === null) {
+                return self::failed('no_face');
             }
         }
 
@@ -135,10 +148,8 @@ final class FaceLiveness
 
         $descriptor = FaceIdentity::mean(array_column($front, 'descriptor'));
 
-        $openEyes = array_column($front, 'ear');
-        sort($openEyes);
-        $baseline = $openEyes[intdiv(count($openEyes), 2)];
-        if (! self::blinked($byStep[self::BLINK], $baseline)) {
+        $baseline = self::median(array_column($front, 'ear'));
+        if (! self::blinked($byStep[self::BLINK], $baseline, self::median(array_column($front, 'pitch')))) {
             return self::failed('blink');
         }
 
@@ -155,8 +166,19 @@ final class FaceLiveness
         return ['passed' => true, 'reason' => null, 'message' => null, 'descriptor' => $descriptor];
     }
 
-    /** A picture with the eyes closed, then a later one with them open again, facing front. */
-    private static function blinked(array $pictures, float $openEyes): bool
+    /** The middle value; the upper one of the two middle values for an even count. */
+    private static function median(array $values): float
+    {
+        sort($values);
+
+        return (float) $values[intdiv(count($values), 2)];
+    }
+
+    /**
+     * A picture with the eyes closed, then a later one with them open again, facing front with
+     * the head as level as in the front pictures.
+     */
+    private static function blinked(array $pictures, float $openEyes, float $level): bool
     {
         if ($openEyes <= 0) {
             return false;
@@ -164,7 +186,7 @@ final class FaceLiveness
 
         $closedAt = null;
         foreach ($pictures as $i => $m) {
-            if (abs($m['yaw']) > self::MAX_BLINK_YAW) {
+            if (abs($m['yaw']) > self::MAX_BLINK_YAW || abs($m['pitch'] - $level) > self::MAX_BLINK_PITCH) {
                 return false;
             }
             if ($closedAt === null && $m['ear'] <= $openEyes * self::BLINK_EAR_RATIO) {
@@ -182,6 +204,7 @@ final class FaceLiveness
     {
         $message = match ($reason) {
             'steps' => 'The scan was incomplete. Start it again and follow each step.',
+            'no_face' => 'We lost sight of your face during the scan. Light your face from the front, keep it in view, and start again.',
             'face_count' => 'Keep your face in view, with nobody else in the picture, for the whole scan.',
             'turn_left' => "We couldn't see your head turn to your left. Turn further, then come back to the front.",
             'turn_right' => "We couldn't see your head turn to your right. Turn further, then come back to the front.",

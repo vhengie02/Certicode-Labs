@@ -2,6 +2,7 @@
 
 namespace Tests\Unit;
 
+use App\Support\FaceAnalyzer;
 use App\Support\FaceIdentity;
 use App\Support\FaceLiveness;
 use PHPUnit\Framework\TestCase;
@@ -22,11 +23,12 @@ class FaceLivenessTest extends TestCase
         return $descriptor;
     }
 
-    private static function frame(string $step, float $yaw, float $ear = 0.3, ?array $descriptor = null, int $faces = 1): array
+    private static function frame(string $step, float $yaw, float $ear = 0.3, ?array $descriptor = null, int $faces = 1, float $pitch = 0.5): array
     {
         return ['step' => $step, 'measures' => [
             'face_count' => $faces,
             'yaw' => $yaw,
+            'pitch' => $pitch,
             'ear' => $ear,
             'descriptor' => $descriptor ?? self::face(0.01),
         ]];
@@ -132,6 +134,26 @@ class FaceLivenessTest extends TestCase
         $this->assertSame('blink', FaceLiveness::judge(self::STEPS, $frames)['reason']);
     }
 
+    public function test_looking_down_or_up_is_not_a_blink(): void
+    {
+        // A nod narrows the eyes in the picture: the narrow one must be as level as the front ones
+        foreach ([0.6, 0.4] as $pitch) {
+            $frames = self::goodScan(self::STEPS);
+            $frames[5]['measures']['pitch'] = $pitch;
+            $this->assertSame('blink', FaceLiveness::judge(self::STEPS, $frames)['reason'], (string) $pitch);
+        }
+
+        // Nor do the eyes count as open again with the head tilted
+        $frames = self::goodScan(self::STEPS);
+        $frames[6]['measures']['pitch'] = 0.6;
+        $this->assertSame('blink', FaceLiveness::judge(self::STEPS, $frames)['reason']);
+
+        // A head a little off level, as landmarks wobble, still blinks
+        $frames = self::goodScan(self::STEPS);
+        $frames[5]['measures']['pitch'] = 0.55;
+        $this->assertTrue(FaceLiveness::judge(self::STEPS, $frames)['passed']);
+    }
+
     public function test_every_picture_needs_exactly_one_measured_face(): void
     {
         $frames = self::goodScan(self::STEPS);
@@ -139,8 +161,24 @@ class FaceLivenessTest extends TestCase
         $this->assertSame('face_count', FaceLiveness::judge(self::STEPS, $frames)['reason']);
 
         $frames = self::goodScan(self::STEPS);
+        $frames[3]['measures']['pitch'] = null;
+        $this->assertSame('no_face', FaceLiveness::judge(self::STEPS, $frames)['reason']);
+    }
+
+    public function test_a_lost_face_is_told_apart_from_a_second_person(): void
+    {
+        // A dim picture where the face wasn't found must not blame someone else in view
+        $frames = self::goodScan(self::STEPS);
+        $frames[5]['measures'] = ['face_count' => 0, 'yaw' => null, 'pitch' => null, 'ear' => null, 'descriptor' => null];
+        $lost = FaceLiveness::judge(self::STEPS, $frames);
+        $this->assertSame('no_face', $lost['reason']);
+        $this->assertStringNotContainsString('nobody else', $lost['message']);
+
+        $frames = self::goodScan(self::STEPS);
         $frames[0]['measures']['descriptor'] = null;
-        $this->assertSame('face_count', FaceLiveness::judge(self::STEPS, $frames)['reason']);
+        $this->assertSame('no_face', FaceLiveness::judge(self::STEPS, $frames)['reason']);
+
+        $this->assertStringContainsString('nobody else', FaceLiveness::failed('face_count')['message']);
     }
 
     public function test_a_different_face_part_way_through_fails(): void
@@ -159,7 +197,7 @@ class FaceLivenessTest extends TestCase
 
     public function test_every_failure_tells_the_student_what_to_do(): void
     {
-        foreach (['steps', 'face_count', 'turn_left', 'turn_right', 'front', 'blink', 'same_person'] as $reason) {
+        foreach (['steps', 'no_face', 'face_count', 'turn_left', 'turn_right', 'front', 'blink', 'same_person'] as $reason) {
             $failed = FaceLiveness::failed($reason);
             $this->assertFalse($failed['passed']);
             $this->assertNotSame('The face scan did not pass. Try again.', $failed['message'], $reason);
@@ -173,8 +211,19 @@ class FaceLivenessTest extends TestCase
         $this->assertGreaterThan(FaceLiveness::MIN_TURN, $guide['min_turn']);
         $this->assertLessThan(FaceLiveness::MAX_FRONT_YAW, $guide['max_front_yaw']);
         $this->assertLessThan(FaceLiveness::MAX_BLINK_YAW, $guide['max_blink_yaw']);
+        $this->assertLessThan(FaceLiveness::MAX_BLINK_PITCH, $guide['max_blink_pitch']);
         $this->assertLessThan(FaceLiveness::BLINK_EAR_RATIO, $guide['blink_ear_ratio']);
         $this->assertGreaterThan(FaceLiveness::REOPEN_EAR_RATIO, $guide['reopen_ear_ratio']);
+    }
+
+    public function test_measures_keep_the_head_nod_and_refuse_one_out_of_range(): void
+    {
+        $measured = ['face_count' => 1, 'yaw' => 0.1, 'pitch' => 0.45, 'ear' => 0.3, 'descriptor' => self::face()];
+        $this->assertSame(0.45, FaceAnalyzer::measures($measured)['pitch']);
+        $this->assertNull(FaceAnalyzer::measures(['pitch' => null] + $measured)['pitch']);
+        $this->assertNull(FaceAnalyzer::measures(array_diff_key($measured, ['pitch' => 0]))['pitch'], 'a face match sends no nod');
+        $this->assertNull(FaceAnalyzer::measures(['pitch' => 1.5] + $measured));
+        $this->assertNull(FaceAnalyzer::measures(['pitch' => 'low'] + $measured));
     }
 
     public function test_fingerprints_compare_by_distance_into_match_weak_and_mismatch(): void
