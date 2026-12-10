@@ -120,8 +120,9 @@ This document outlines the final feature specifications, implementation tasks, a
 - **Signal 1**: WPM tracked continuously as a behavioral baseline.
 - **Signal 2**: Paste event detected (block of code appears without incremental typing).
 - **Suppression Rule A (Internal Move/Restructure)**: IF pasted content matches text that already existed elsewhere in the same file → do NOT flag.
-- **Suppression Rule B (Permitted Collaboration)**: IF pasted content matches recent content from the team chat → do NOT flag.
-- **Flagging Rule**: IF paste is external AND fails both suppression checks AND the inserted text is on the clipboard → flag. The rules are deterministic; no AI reviews a paste.
+- **Suppression Rule B (Permitted Collaboration)**: IF pasted content matches a teammate's recent team chat message → do NOT flag. The student's own messages don't count (extension 1.11.8).
+- **Flagging Rule**: IF paste is external AND fails both suppression checks AND the inserted text was pasted or dropped (the editor announced the paste or drop, or the text is on the clipboard) → flag. A paste at several cursors is checked as one. The rules are deterministic; no AI reviews a paste.
+- **Added Files (extension 1.11.8)**: A code file of 5 or more lines that appears in the lab folder without the editor saving it is flagged as `external_file_change` with `added: true`.
 - **Flag Visibility**: The flag itself (snippet, length, WPM) is instructor only. Since the anomaly warnings (Backlog, November 2026), a flagged paste also gives the student a warning that says only "Code pasted from outside the lab was detected." and which of their three warnings it is.
 - **Flag Scope**: Session-scoped. Does not persist or accumulate across sessions.
 

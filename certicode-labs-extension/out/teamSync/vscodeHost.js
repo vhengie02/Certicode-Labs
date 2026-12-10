@@ -48,6 +48,12 @@ class VscodeDocument {
 class VscodeSyncHost {
     constructor(root) {
         this.root = root;
+        /** Files this host created for a teammate's file, by URI. They are not the student's own. */
+        this.written = new Set();
+    }
+    /** Whether this host created the file on disk, to hold a file a teammate shares. */
+    wroteFile(uri) {
+        return this.written.has(uri.toString());
     }
     /** The file under the lab folder, or undefined for a name that could point outside it. */
     uriFor(name) {
@@ -73,9 +79,11 @@ class VscodeSyncHost {
         }
         catch {
             try {
+                this.written.add(uri.toString());
                 await vscode.workspace.fs.writeFile(uri, Buffer.from(contentIfMissing, 'utf8'));
             }
             catch {
+                this.written.delete(uri.toString());
                 return undefined;
             }
         }

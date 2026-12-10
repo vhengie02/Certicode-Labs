@@ -24,7 +24,15 @@ class VscodeDocument implements HostDocument {
 
 /** The lab folder, as the workspace layer sees it. */
 export class VscodeSyncHost implements SyncHost {
+    /** Files this host created for a teammate's file, by URI. They are not the student's own. */
+    private readonly written = new Set<string>();
+
     constructor(private readonly root: vscode.Uri) {}
+
+    /** Whether this host created the file on disk, to hold a file a teammate shares. */
+    public wroteFile(uri: vscode.Uri): boolean {
+        return this.written.has(uri.toString());
+    }
 
     /** The file under the lab folder, or undefined for a name that could point outside it. */
     public uriFor(name: string): vscode.Uri | undefined {
@@ -48,8 +56,10 @@ export class VscodeSyncHost implements SyncHost {
             await vscode.workspace.fs.stat(uri);
         } catch {
             try {
+                this.written.add(uri.toString());
                 await vscode.workspace.fs.writeFile(uri, Buffer.from(contentIfMissing, 'utf8'));
             } catch {
+                this.written.delete(uri.toString());
                 return undefined;
             }
         }

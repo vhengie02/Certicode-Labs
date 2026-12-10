@@ -48,6 +48,8 @@ const LARGE_INSERT_MIN_CHARS = 100;
 const INSERT_RUN_GAP_MS = 3000;
 // How long a block waits for its document to become dirty before it counts as a reload from disk.
 const DIRTY_WAIT_MS = 250;
+// A paste or drop the editor announced explains a change that arrives within this time.
+const TRANSFER_MATCH_MS = 2000;
 // New or changed lines from which a lab file changed outside the editor is reported.
 const EXTERNAL_CHANGE_MIN_LINES = 5;
 // Long enough for the editor's own save event to arrive before the file on disk is compared.
@@ -57,6 +59,19 @@ const MODAL_FOCUS_GRACE_MS = 1000;
 // Code files sent besides the lab's starter files. Only source types: notes, data and config can hold secrets.
 const STUDENT_FILE_GLOB = '**/*.{c,cc,cpp,cxx,h,hpp,java,kt,py,js,jsx,ts,tsx,go,rs,cs,php,rb,swift,sh,html,css,sql}';
 const STUDENT_FILE_EXCLUDE = '**/{node_modules,vendor,.git,build,out,dist,target,bin,obj,__pycache__,venv,.venv,.certicode,.vscode,.idea}/**';
+// The same two lists, to test one file name against them
+const STUDENT_FILE_EXTENSIONS = new Set(/\{(.+)\}$/.exec(STUDENT_FILE_GLOB)![1].split(','));
+const STUDENT_FILE_EXCLUDED_FOLDERS = new Set(/\{(.+)\}/.exec(STUDENT_FILE_EXCLUDE)![1].split(','));
+
+/** Whether a name relative to the lab folder is a code file that would be sent with the lab. */
+function isStudentCodeFile(name: string): boolean {
+    const folders = name.split('/');
+    const fileName = folders.pop() ?? '';
+    const dot = fileName.lastIndexOf('.');
+    return dot >= 0
+        && STUDENT_FILE_EXTENSIONS.has(fileName.slice(dot + 1).toLowerCase())
+        && !folders.some(folder => STUDENT_FILE_EXCLUDED_FOLDERS.has(folder));
+}
 // Files looked at in the lab folder, so a very large folder can't slow down a submit.
 const MAX_STUDENT_FILES_SCANNED = 500;
 // The server refuses a whole submission over these (MAX_SUBMISSION_FILES and MAX_SUBMISSION_CHARS).
@@ -81,8 +96,11 @@ export class SidebarProvider implements vscode.WebviewViewProvider, vscode.Dispo
 
     // Feature 1: Starter Files & Integrity
     private _starterFileSnapshots: Map<string, string> = new Map();
-    // Each lab file as this editor last left it on disk, to notice changes made elsewhere
+    // Each lab file as this editor last left it on disk, to notice changes made elsewhere. Starter
+    // files, and code files that appeared in the lab folder during the attempt.
     private _starterDiskTexts: Map<string, string> = new Map();
+    // Files that appeared on disk since the last disk check, by URI
+    private _createdFiles: Map<string, vscode.Uri> = new Map();
     private _diskCheckTimer?: NodeJS.Timeout;
     /** What to do once a document becomes dirty, by document (see whenDirty). */
     private _awaitingDirty: Map<string, Set<() => void>> = new Map();
@@ -107,7 +125,11 @@ export class SidebarProvider implements vscode.WebviewViewProvider, vscode.Dispo
     // Feature 3: Team Chat
     private _unreadChatCount: number = 0;
     private _isChatTabActive: boolean = false;
-    private _recentChatSnippets: string[] = [];
+    // Recent chat text and who wrote it. Only a teammate's message excuses a paste
+    private _recentChatSnippets: Array<{ text: string; userId: unknown }> = [];
+    // Text the editor said it is pasting or dropping, by document. A drop never touches the
+    // clipboard, and the clipboard can't be read everywhere, so this is checked first.
+    private _pendingTransfers: Array<{ document: string; text: string; source: 'paste' | 'drop'; until: number }> = [];
 
     // Moving the student's own code isn't a paste from outside. The latest text of each open
     // document gives what a change removed, and removed blocks stay in reach for the paste.
@@ -534,6 +556,8 @@ export class SidebarProvider implements vscode.WebviewViewProvider, vscode.Dispo
         if (this._sessionId !== sessionId) {
             this._starterFileSnapshots.clear();
             this._starterDiskTexts.clear();
+            this._createdFiles.clear();
+            this._pendingTransfers = [];
             this._readonlyFiles.clear();
             this._removedBlocks = [];
             this._lastSessionData = null;
@@ -825,12 +849,7 @@ export class SidebarProvider implements vscode.WebviewViewProvider, vscode.Dispo
 
     private handleIncomingWsChat(chat: any) {
         if (!chat) { return; }
-        if (chat.message && typeof chat.message === 'string') {
-            this._recentChatSnippets.push(chat.message.trim());
-        }
-        if (chat.code_snippet && typeof chat.code_snippet === 'string') {
-            this._recentChatSnippets.push(chat.code_snippet.trim());
-        }
+        this.rememberChatText(chat);
         this._lastChatCount++;
         if (this._isChatTabActive) {
             this._seenChatCount = this._lastChatCount;
@@ -1333,7 +1352,7 @@ export class SidebarProvider implements vscode.WebviewViewProvider, vscode.Dispo
     }
 
     private scheduleDiskCheck() {
-        if (!this._sessionId || this._starterDiskTexts.size === 0) { return; }
+        if (!this._sessionId || (this._starterDiskTexts.size === 0 && this._createdFiles.size === 0)) { return; }
         if (this._diskCheckTimer) {
             clearTimeout(this._diskCheckTimer);
         }
@@ -1347,10 +1366,17 @@ export class SidebarProvider implements vscode.WebviewViewProvider, vscode.Dispo
      * Report lab files that changed on disk without the editor saving them: replaced in the
      * file explorer, renamed over, or written by another program. No document event says so,
      * because a reload from disk is not a paste and a closed file raises no event at all.
+     * Code files that appeared in the lab folder are checked first, and watched from then on.
      */
     private async reportExternalFileChanges() {
         const folder = this._sessionId ? await this.labFolder() : undefined;
         if (!folder) { return; }
+
+        const created = [...this._createdFiles.values()];
+        this._createdFiles.clear();
+        for (const uri of created) {
+            await this.reportAddedFile(folder, uri);
+        }
 
         let anyChanged = false;
         for (const [name, known] of this._starterDiskTexts) {
@@ -1376,6 +1402,41 @@ export class SidebarProvider implements vscode.WebviewViewProvider, vscode.Dispo
         if (anyChanged) {
             await this.computeAndSyncDiffs();
         }
+    }
+
+    /**
+     * Report a code file that appeared in the lab folder with code in it: copied in from the
+     * file explorer, downloaded, or written by another program. Added files are sent with the
+     * lab, so a solution pasted in as a whole file would otherwise raise no flag. A file the
+     * editor saved, a file a teammate shares, and a copy of the student's own lab code are
+     * not reported. Later outside changes to the file are reported like a starter file's.
+     */
+    private async reportAddedFile(folder: vscode.Uri, uri: vscode.Uri) {
+        const name = relativePathInside(folder.fsPath, uri.fsPath);
+        if (name === undefined || !isStudentCodeFile(name) || this._starterDiskTexts.has(name)) { return; }
+        if (this._teamSyncHost?.wroteFile(uri)) { return; }
+
+        let onDisk: string;
+        try {
+            onDisk = new TextDecoder().decode(await vscode.workspace.fs.readFile(uri));
+        } catch {
+            return; // A folder, or already gone
+        }
+        // The lab files as saved, and as open with unsaved edits; not this file itself
+        const ownCode = [
+            ...this._starterDiskTexts.values(),
+            ...vscode.workspace.textDocuments
+                .filter(doc => doc.uri.toString() !== uri.toString() && relativePathInside(folder.fsPath, doc.fileName) !== undefined)
+                .map(doc => doc.getText()),
+        ];
+        this._starterDiskTexts.set(name, onDisk);
+
+        const lines = onDisk.split(/\r?\n/).filter(line => line.trim() !== '').length;
+        const squash = (text: string) => text.replace(/\s+/g, '');
+        const copied = squash(onDisk);
+        if (lines < EXTERNAL_CHANGE_MIN_LINES || ownCode.some(text => squash(text).includes(copied))) { return; }
+
+        await this.sendTelemetry('external_file_change', { file: name, changed_lines: lines, added: true });
     }
 
     /**
@@ -1423,8 +1484,9 @@ export class SidebarProvider implements vscode.WebviewViewProvider, vscode.Dispo
         this._fileWatcher = vscode.workspace.createFileSystemWatcher('**/*');
         this._workspaceDisposables.push(
             this._fileWatcher,
-            this._fileWatcher.onDidCreate(() => {
+            this._fileWatcher.onDidCreate(uri => {
                 this.verifyWorkspaceFileIntegrity();
+                if (this._sessionId) { this._createdFiles.set(uri.toString(), uri); }
                 this.scheduleDiskCheck();
             }),
             this._fileWatcher.onDidChange(() => this.scheduleDiskCheck()),
@@ -1442,7 +1504,8 @@ export class SidebarProvider implements vscode.WebviewViewProvider, vscode.Dispo
                     this.computeAndSyncDiffs();
                 }
             }),
-            ...this.fileListeners()
+            ...this.fileListeners(),
+            ...this.transferListeners()
         );
     }
 
@@ -1502,13 +1565,25 @@ export class SidebarProvider implements vscode.WebviewViewProvider, vscode.Dispo
     }
 
     /**
-     * What the editor just saved is the student's own work, not an outside change.
+     * What the editor just saved is the student's own work, not an outside change. A code file
+     * the editor saved into the lab folder is watched from then on, like a starter file.
      */
     private rememberSavedFile(doc: vscode.TextDocument) {
-        const name = this.starterFileNameFor(doc.fileName);
-        if (name !== undefined && this._starterDiskTexts.has(name)) {
+        const name = this.starterFileNameFor(doc.fileName) ?? this.addedFileNameFor(doc.fileName);
+        if (name !== undefined) {
             this._starterDiskTexts.set(name, doc.getText());
         }
+    }
+
+    /**
+     * The name of a code file in the lab folder that is not a starter file, relative to the
+     * folder. A lab with no folder of its own uses the workspace, as labFolder does.
+     */
+    private addedFileNameFor(fileName: string): string | undefined {
+        const root = vscode.workspace.workspaceFolders?.[0]?.uri;
+        const folder = this._labFolderUri ?? (labIdOf(this._lastSessionData?.laboratory) === undefined ? root : undefined);
+        const name = folder ? relativePathInside(folder.fsPath, fileName) : undefined;
+        return name !== undefined && isStudentCodeFile(name) ? name : undefined;
     }
 
     private rememberDocumentText(doc: vscode.TextDocument) {
@@ -1585,50 +1660,11 @@ export class SidebarProvider implements vscode.WebviewViewProvider, vscode.Dispo
             || event.reason === vscode.TextDocumentChangeReason.Redo;
 
         // Feature 4: Keystroke velocity & Paste anomaly interceptor
-        for (const change of isUndoRedo ? [] : event.contentChanges) {
-            if (change.text.length === 1) {
-                this.recordKeystroke(1);
-            } else if (change.text.length > 1 && change.text.length < MIN_BLOCK_LENGTH) {
-                // Short text from the clipboard is a paste too, such as an access code or a URL.
-                // Until the clipboard is read it can't count as typing. A reload from disk never
-                // makes the document dirty, so it counts as neither.
-                if (change.text.replace(/\s+/g, '').length >= MIN_SHORT_PASTE_CHARS
-                    && !this.isExcusedPaste(change.text.trim(), event.document, textBefore)) {
-                    const file = vscode.workspace.asRelativePath(event.document.uri);
-                    const wpm = this._currentWpm;
-                    this.whenDirty(event.document, () => {
-                        void this.matchesClipboard(change.text).then(fromClipboard => {
-                            if (fromClipboard) {
-                                this.reportPaste(change.text, file, wpm);
-                            } else {
-                                this.recordKeystroke(change.text.length);
-                            }
-                        });
-                    });
-                } else {
-                    this.recordKeystroke(change.text.length);
-                }
-            } else if (change.text.length >= MIN_BLOCK_LENGTH) {
-                // Bulk code insertion detected!
-                // Flagging Rule: External paste without internal/chat justification. Snippets,
-                // quick fixes, completions and reloads from disk also insert big blocks, so only
-                // flag text that is really on the clipboard, in a document the student edited.
-                // Other blocks are only reported if they add up to a large insert.
-                if (!this.isExcusedPaste(change.text.trim(), event.document, textBefore)) {
-                    const document = event.document.uri.toString();
-                    const file = vscode.workspace.asRelativePath(event.document.uri);
-                    const wpm = this._currentWpm;
-                    this.whenDirty(event.document, () => {
-                        void this.matchesClipboard(change.text).then(fromClipboard => {
-                            if (fromClipboard) {
-                                this.reportPaste(change.text, file, wpm);
-                            } else {
-                                this.addToInsertRun(document, file, change.text, wpm);
-                            }
-                        });
-                    });
-                }
-            }
+        const insertions = isUndoRedo ? [] : event.contentChanges.filter(change => change.text.length > 0);
+        if (insertions.length > 1 && insertions.some(change => change.text.length > 1)) {
+            this.handleInsertionsAtCursors(insertions, event.document, textBefore);
+        } else {
+            insertions.forEach(change => this.handleInsertion(change.text, event.document, textBefore));
         }
 
         if (isTracked) {
@@ -1642,29 +1678,164 @@ export class SidebarProvider implements vscode.WebviewViewProvider, vscode.Dispo
     }
 
     /**
+     * One inserted text that is not part of a multi-cursor edit. One character is a keystroke.
+     * Anything longer may be a paste or a drop, which is flagged once the document turns dirty:
+     * a reload from disk never does. A short text that is neither counts as typing. A block
+     * that is neither may come from a snippet, a quick fix or a completion, so it only counts
+     * toward a large insert.
+     */
+    private handleInsertion(text: string, document: vscode.TextDocument, textBefore: string | undefined) {
+        if (text.length === 1) {
+            this.recordKeystroke(1);
+            return;
+        }
+        const isBlock = text.length >= MIN_BLOCK_LENGTH;
+        // Short text from the clipboard is a paste too, such as an access code or a URL
+        if (!isBlock && text.replace(/\s+/g, '').length < MIN_SHORT_PASTE_CHARS) {
+            this.recordKeystroke(text.length);
+            return;
+        }
+        if (this.isExcusedPaste(text.trim(), document, textBefore)) {
+            if (!isBlock) { this.recordKeystroke(text.length); }
+            return;
+        }
+
+        const key = document.uri.toString();
+        const file = vscode.workspace.asRelativePath(document.uri);
+        const wpm = this._currentWpm;
+        this.whenDirty(document, () => {
+            void this.pasteSource(key, [text]).then(source => {
+                if (source) {
+                    this.reportPaste(text, file, wpm, source);
+                } else if (isBlock) {
+                    this.addToInsertRun(key, file, text, wpm);
+                } else {
+                    this.recordKeystroke(text.length);
+                }
+            });
+        });
+    }
+
+    /**
+     * Text inserted at several cursors in one edit. A paste at several cursors gives each cursor
+     * a line of what was pasted, or all of it, so no single change matches the clipboard: the
+     * changes are checked together first. If together they are not a paste, each is handled on
+     * its own, which also catches a paste that brought an import line with it.
+     */
+    private handleInsertionsAtCursors(changes: readonly vscode.TextDocumentContentChangeEvent[], document: vscode.TextDocument, textBefore: string | undefined) {
+        const texts = [...changes].sort((a, b) => (a.rangeOffset ?? 0) - (b.rangeOffset ?? 0)).map(change => change.text);
+        const combined = texts.join('\n');
+        const handleEach = () => texts.forEach(text => this.handleInsertion(text, document, textBefore));
+
+        if (combined.replace(/\s+/g, '').length < MIN_SHORT_PASTE_CHARS
+            || this.isExcusedPaste(combined.trim(), document, textBefore)
+            || texts.every(text => this.isExcusedPaste(text.trim(), document, textBefore))) {
+            handleEach();
+            return;
+        }
+
+        const key = document.uri.toString();
+        const file = vscode.workspace.asRelativePath(document.uri);
+        const wpm = this._currentWpm;
+        this.whenDirty(document, () => {
+            void this.pasteSource(key, texts).then(source => {
+                if (source) {
+                    this.reportPaste(combined, file, wpm, source);
+                } else {
+                    handleEach();
+                }
+            });
+        });
+    }
+
+    /** Keep a chat message's text, and who wrote it, for paste suppression rule B. */
+    private rememberChatText(chat: any) {
+        for (const text of [chat?.message, chat?.code_snippet]) {
+            if (text && typeof text === 'string') {
+                this._recentChatSnippets.push({ text: text.trim(), userId: chat.user_id });
+            }
+        }
+    }
+
+    /**
      * Whether pasted text needs no flag. Suppression Rule A: it is starter code or the student's
-     * own code being moved. Suppression Rule B: it is a teammate's chat message. Short chat text
-     * is ignored so a one-word message cannot excuse arbitrary pastes, and a message found inside
-     * a paste must be most of it, or one line would excuse the rest.
+     * own code being moved. Suppression Rule B: it is a teammate's chat message. The student's
+     * own messages don't count, or pasting outside code into chat first would excuse it. Short
+     * chat text is ignored so a one-word message cannot excuse arbitrary pastes, and a message
+     * found inside a paste must be most of it, or one line would excuse the rest.
      */
     private isExcusedPaste(trimmedPaste: string, document: vscode.TextDocument, textBefore: string | undefined): boolean {
         if (this.isStarterText(trimmedPaste) || this.isOwnCode(trimmedPaste, document, textBefore)) {
             return true;
         }
-        return this._recentChatSnippets.some(snippet =>
-            snippet.length >= MIN_CHAT_SNIPPET_LENGTH
-            && (snippet.includes(trimmedPaste)
-                || (trimmedPaste.includes(snippet) && snippet.length >= trimmedPaste.length * MIN_CHAT_SHARE_OF_PASTE))
+        const me = this._lastSessionData?.current_user?.id;
+        return this._recentChatSnippets.some(({ text, userId }) =>
+            (me === undefined || me === null || String(userId) !== String(me))
+            && text.length >= MIN_CHAT_SNIPPET_LENGTH
+            && (text.includes(trimmedPaste)
+                || (trimmedPaste.includes(text) && text.length >= trimmedPaste.length * MIN_CHAT_SHARE_OF_PASTE))
         );
     }
 
-    private reportPaste(text: string, file: string, wpm: number) {
+    private reportPaste(text: string, file: string, wpm: number, source: 'paste' | 'drop') {
         void this.sendTelemetry('paste_anomaly', {
             pasted_length: text.length,
             snippet: text.slice(0, MAX_PASTE_SNIPPET_LENGTH),
             file,
-            wpm
+            wpm,
+            source
         });
+    }
+
+    /**
+     * Hear about pastes and drops before the editor applies them. A drop of text from a browser
+     * or another app never touches the clipboard, and the clipboard can't be read in every
+     * setup. Neither listener changes what is inserted: both return no edit of their own, so
+     * the editor pastes or drops as usual. A VS Code version without one of them, such as the
+     * paste listener before 1.97, leaves the clipboard check to work alone.
+     */
+    private transferListeners(): vscode.Disposable[] {
+        const languages = (vscode as any).languages;
+        const selector = [{ scheme: 'file' }, { scheme: 'untitled' }];
+        const listeners: vscode.Disposable[] = [];
+        // A version that refuses a listener must not stop the other watchers from starting
+        const register = (method: string, provider: object, metadata: object) => {
+            if (typeof languages?.[method] !== 'function') { return; }
+            try {
+                listeners.push(languages[method](selector, provider, metadata));
+            } catch (err) {
+                console.warn(`Certicode: ${method} failed`, err);
+            }
+        };
+        register('registerDocumentDropEditProvider', {
+            provideDocumentDropEdits: async (document: vscode.TextDocument, _position: unknown, dataTransfer: vscode.DataTransfer) => {
+                await this.noteTransfer(document, dataTransfer, 'drop');
+                return undefined;
+            },
+        }, { dropMimeTypes: ['text/plain'] });
+        register('registerDocumentPasteEditProvider', {
+            provideDocumentPasteEdits: async (document: vscode.TextDocument, _ranges: unknown, dataTransfer: vscode.DataTransfer) => {
+                await this.noteTransfer(document, dataTransfer, 'paste');
+                return undefined;
+            },
+        }, { providedPasteEditKinds: [], pasteMimeTypes: ['text/plain'] });
+        return listeners;
+    }
+
+    /** Remember the text of a paste or drop into the student's code, for the change that follows. */
+    private async noteTransfer(document: vscode.TextDocument, dataTransfer: vscode.DataTransfer, source: 'paste' | 'drop') {
+        if (!this._sessionId || !this.isStudentDocument(document)) { return; }
+        let text: string | undefined;
+        try {
+            text = await dataTransfer.get('text/plain')?.asString();
+        } catch {
+            return;
+        }
+        if (!text) { return; }
+
+        const now = Date.now();
+        this._pendingTransfers = this._pendingTransfers.filter(transfer => transfer.until > now);
+        this._pendingTransfers.push({ document: document.uri.toString(), text, source, until: now + TRANSFER_MATCH_MS });
     }
 
     /**
@@ -1747,18 +1918,33 @@ export class SidebarProvider implements vscode.WebviewViewProvider, vscode.Dispo
     }
 
     /**
-     * Whether inserted text is what is on the clipboard, ignoring whitespace (pasting re-indents).
+     * How inserted text got here, if it was pasted or dropped: a paste or drop the editor
+     * announced for this document, else the clipboard. Whitespace is ignored, because pasting
+     * re-indents. Text at several cursors matches when the cursors together hold what was
+     * pasted, or each holds all of it.
      */
-    private async matchesClipboard(inserted: string): Promise<boolean> {
-        let clipboard = '';
-        try {
-            clipboard = await vscode.env.clipboard.readText();
-        } catch {
-            return false;
-        }
+    private async pasteSource(document: string, inserted: string[]): Promise<'paste' | 'drop' | undefined> {
         const squash = (text: string) => text.replace(/\s+/g, '');
-        const pasted = squash(inserted);
-        return pasted.length > 0 && squash(clipboard) === pasted;
+        const pieces = inserted.map(squash);
+        const whole = pieces.join('');
+        if (whole.length === 0) { return undefined; }
+        const matches = (transferred: string) => {
+            const text = squash(transferred);
+            return text === whole || pieces.every(piece => piece === text);
+        };
+
+        const now = Date.now();
+        const announced = this._pendingTransfers.findIndex(transfer =>
+            transfer.document === document && transfer.until > now && matches(transfer.text));
+        if (announced >= 0) {
+            return this._pendingTransfers.splice(announced, 1)[0].source;
+        }
+
+        try {
+            return matches(await vscode.env.clipboard.readText()) ? 'paste' : undefined;
+        } catch {
+            return undefined;
+        }
     }
 
     /**
@@ -2103,12 +2289,7 @@ export class SidebarProvider implements vscode.WebviewViewProvider, vscode.Dispo
                 // Cache recent chat snippets for paste suppression rule B
                 this._recentChatSnippets = [];
                 for (const c of chats) {
-                    if (c.message && typeof c.message === 'string') {
-                        this._recentChatSnippets.push(c.message.trim());
-                    }
-                    if (c.code_snippet && typeof c.code_snippet === 'string') {
-                        this._recentChatSnippets.push(c.code_snippet.trim());
-                    }
+                    this.rememberChatText(c);
                 }
 
                 // Unread = messages that arrived since the chat tab was last open, not the total.
@@ -2568,6 +2749,7 @@ export class SidebarProvider implements vscode.WebviewViewProvider, vscode.Dispo
     /** The student renamed files in the lab folder: the team gets them under the new names. */
     private async handleRenamedFiles(files: readonly { oldUri: vscode.Uri; newUri: vscode.Uri }[]): Promise<void> {
         for (const { oldUri, newUri } of files) {
+            await this.rememberRenamedFile(newUri);
             const host = this._teamSyncHost;
             const sync = this._teamSync;
             const oldName = host?.nameOf(oldUri);
@@ -2578,6 +2760,29 @@ export class SidebarProvider implements vscode.WebviewViewProvider, vscode.Dispo
             } catch {
                 // A folder, or already gone
             }
+        }
+    }
+
+    /**
+     * A file the student renamed in the editor holds what it held before: it is not a file
+     * added from outside. Its text is noted before the disk check reads it. A renamed folder's
+     * files are noted the same way.
+     */
+    private async rememberRenamedFile(uri: vscode.Uri): Promise<void> {
+        if (!this._sessionId) { return; }
+        try {
+            if ((await vscode.workspace.fs.stat(uri)).type === vscode.FileType.Directory) {
+                for (const [child] of await vscode.workspace.fs.readDirectory(uri)) {
+                    await this.rememberRenamedFile(vscode.Uri.joinPath(uri, child));
+                }
+                return;
+            }
+            const name = this.starterFileNameFor(uri.fsPath) ?? this.addedFileNameFor(uri.fsPath);
+            if (name !== undefined) {
+                this._starterDiskTexts.set(name, new TextDecoder().decode(await vscode.workspace.fs.readFile(uri)));
+            }
+        } catch {
+            // Already gone
         }
     }
 
@@ -2811,6 +3016,8 @@ export class SidebarProvider implements vscode.WebviewViewProvider, vscode.Dispo
         this._labFolderUri = undefined;
         this._starterFileSnapshots.clear();
         this._starterDiskTexts.clear();
+        this._createdFiles.clear();
+        this._pendingTransfers = [];
         this._removedBlocks = [];
         this._missingFiles = [];
         this._keystrokeTimestamps = [];

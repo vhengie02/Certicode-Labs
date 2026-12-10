@@ -250,6 +250,46 @@ class TypingEffortAndFileFlagsTest extends TestCase
             ->assertSee('instead of the starter code');
     }
 
+    public function test_a_file_added_from_outside_says_it_was_added(): void
+    {
+        $this->asExtension()->postJson("/api/v1/sessions/{$this->session->id}/telemetry", [
+            'event_type' => 'external_file_change',
+            'payload' => ['file' => 'Solution.java', 'changed_lines' => 40, 'added' => true],
+        ])->assertOk();
+
+        $flag = $this->flags('external_file_change')->sole();
+        $this->assertSame('high', $flag->severity);
+        $this->assertSame('Solution.java (40 lines of code) was added to the lab folder outside the editor', $flag->description);
+    }
+
+    public function test_session_timeline_says_a_file_was_added(): void
+    {
+        TelemetryLog::create(['lab_session_id' => $this->session->id, 'event_type' => 'external_file_change', 'payload' => ['file' => 'Solution.java', 'changed_lines' => 40, 'added' => true]]);
+        $admin = User::create(['name' => 'Ada Admin', 'email' => 'ada@example.com', 'password' => bcrypt('password'), 'role' => 'admin']);
+
+        $this->actingAs($admin)->get("/sessions/{$this->session->id}/telemetry-timeline")
+            ->assertOk()
+            ->assertSee('was added to the lab folder outside the editor')
+            ->assertDontSee('changed outside the editor');
+    }
+
+    public function test_code_dragged_into_the_editor_says_it_was_dropped(): void
+    {
+        $this->asExtension()->postJson("/api/v1/sessions/{$this->session->id}/telemetry", [
+            'event_type' => 'paste_anomaly',
+            'payload' => ['file' => 'Main.java', 'pasted_length' => 300, 'snippet' => 'int answer = 42;', 'source' => 'drop'],
+        ])->assertOk();
+
+        $flag = $this->flags('paste_anomaly')->sole();
+        $this->assertStringStartsWith('Code dragged into the editor from outside (300 chars)', $flag->description);
+        $this->assertSame(1, $this->session->fresh()->paste_anomaly_count);
+
+        $admin = User::create(['name' => 'Ada Admin', 'email' => 'ada@example.com', 'password' => bcrypt('password'), 'role' => 'admin']);
+        $this->actingAs($admin)->get("/sessions/{$this->session->id}/telemetry-timeline")
+            ->assertOk()
+            ->assertSee('Dragged in');
+    }
+
     public function test_large_insert_is_flagged_medium_with_its_code(): void
     {
         $this->asExtension()->postJson("/api/v1/sessions/{$this->session->id}/telemetry", [

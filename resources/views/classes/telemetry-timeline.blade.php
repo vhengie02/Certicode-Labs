@@ -173,7 +173,7 @@
                                 </p>
                             @elseif($log->event_type === 'paste_anomaly')
                                 <p class="text-xs text-slate-350 leading-relaxed font-sans">
-                                    Pasted <span class="font-bold text-white">{{ $log->payload['pasted_length'] ?? 0 }} chars</span> of external code.
+                                    {{ ($log->payload['source'] ?? null) === 'drop' ? 'Dragged in' : 'Pasted' }} <span class="font-bold text-white">{{ $log->payload['pasted_length'] ?? 0 }} chars</span> of external code.
                                 </p>
                                 @if(!empty($log->payload['snippet']))
                                     <pre class="bg-slate-950 p-2.5 rounded-lg border border-slate-900 text-[10px] text-rose-300 overflow-auto mt-1 font-mono leading-normal max-h-40">{{ $log->payload['snippet'] }}</pre>
@@ -187,7 +187,11 @@
                                 @endif
                             @elseif($log->event_type === 'external_file_change')
                                 <p class="text-xs text-slate-350 leading-relaxed font-sans">
-                                    <span class="font-bold text-white">{{ $log->payload['changed_lines'] ?? 0 }} lines</span> of <span class="font-mono">{{ $log->payload['file'] ?? 'a lab file' }}</span> changed outside the editor.
+                                    @if(($log->payload['added'] ?? false) === true)
+                                        <span class="font-mono">{{ $log->payload['file'] ?? 'A code file' }}</span> (<span class="font-bold text-white">{{ $log->payload['changed_lines'] ?? 0 }} lines</span> of code) was added to the lab folder outside the editor.
+                                    @else
+                                        <span class="font-bold text-white">{{ $log->payload['changed_lines'] ?? 0 }} lines</span> of <span class="font-mono">{{ $log->payload['file'] ?? 'a lab file' }}</span> changed outside the editor.
+                                    @endif
                                 </p>
                             @elseif($log->event_type === 'starter_files_kept')
                                 <p class="text-xs text-slate-350 leading-relaxed font-sans">
