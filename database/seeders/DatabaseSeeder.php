@@ -186,5 +186,8 @@ JAVA;
 
         // 7. Seed full showcase accounts, classes, modules, labs, certificates, and competencies
         $this->call(ShowcaseAccountSeeder::class);
+
+        // 8. Alex Mercer's certificate cases: one class passed with a lab missing, one finished
+        $this->call(AlexMercerCertificateCasesSeeder::class);
     }
 }
