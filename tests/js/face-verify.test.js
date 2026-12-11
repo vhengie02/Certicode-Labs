@@ -6,8 +6,8 @@ import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { descriptorDistance, eyeAspectRatio, faceMeasures, headPitch, headYaw, plainDescriptor, turnDirection } from '../../public/js/face-metrics.js';
-import { createTracker, HINTS, HOLD_SAMPLES, livePace, LIVE_INPUT_SIZE, SAMPLE_MS } from '../../public/js/face-challenge.js';
+import { descriptorDistance, eyeAspectRatio, faceMeasures, headPitch, headYaw, plainDescriptor, steadyCrops, steadyLandmarks, turnDirection } from '../../public/js/face-metrics.js';
+import { createTracker, HINTS, HOLD_SAMPLES, keepPicture, livePace, OPEN_SAMPLES, LIVE_INPUT_SIZE, SAMPLE_MS } from '../../public/js/face-challenge.js';
 import { analyzeJpeg, detectionPasses, mainFace, NETS } from '../../lib/face-verify/analyzer.js';
 import { createAnalyzeHandler, MAX_FRAME_BYTES, MAX_FRAMES } from '../../lib/face-verify/handler.js';
 import { UnreadablePicture } from '../../lib/face-count/detector.js';
@@ -90,19 +90,100 @@ test('fingerprints: euclidean distance, plain arrays rounded for JSON', () => {
     assert.equal(faceMeasures({ landmarks: { positions: landmarks() } }).descriptor, null);
 });
 
+test('steady landmarks look at the face again in boxes placed by its own eyes', () => {
+    // Eye corners at x 130, 160, 240, 270 and y 100: the eyes are 140 apart, centred on 200, 100
+    const crops = steadyCrops(landmarks(), 640, 480);
+    assert.equal(crops.length, 3);
+    for (const { x, y, width, height } of crops) {
+        for (const value of [x, y, width, height]) assert.equal(value, Math.round(value));
+        assert.ok(x >= 0 && y >= 0 && x + width <= 640 && y + height <= 480);
+        assert.ok(Math.abs(x + width / 2 - 200) <= 1, 'centred on the eyes');
+        assert.ok(y + height / 2 > 100, 'and below them');
+    }
+    // A face against the edge is cut to the picture
+    for (const { x, y, width, height } of steadyCrops(landmarks(), 240, 180)) {
+        assert.ok(x >= 0 && y >= 0 && x + width <= 240 && y + height <= 180);
+    }
+});
+
+test('steady landmarks are the average of what each box shows, in the picture\'s own places', async () => {
+    const picture = { width: 640, height: 480 };
+    // Each look finds every point at its box's top left corner, a pixel further right each time
+    let looks = 0;
+    const faceapi = {
+        Rect: class { constructor(x, y, width, height) { Object.assign(this, { x, y, width, height }); } },
+        extractFaces: async (source, boxes) => { assert.equal(source, picture); return boxes; },
+        nets: { faceLandmark68Net: { detectLandmarks: async (faces) => faces.map(() => ({ positions: Array(68).fill({ x: looks++ % 3, y: 0 }) })) } },
+    };
+    const points = landmarks();
+    const crops = steadyCrops(points, 640, 480);
+    const mean = (values) => values.reduce((a, b) => a + b, 0) / values.length;
+    const steady = await steadyLandmarks(faceapi, picture, points, 1);
+    assert.equal(steady.length, 68);
+    assert.ok(Math.abs(steady[10].x - mean(crops.map((c, i) => c.x + i))) < 1e-9);
+    assert.ok(Math.abs(steady[10].y - mean(crops.map((c) => c.y))) < 1e-9);
+});
+
+test('steady landmarks look as many times over as asked', async () => {
+    const points = landmarks();
+    const picture = { width: 640, height: 480 };
+    for (const rounds of [1, 2]) {
+        let looks = 0;
+        // Every look finds the face where it is, so each round places the same boxes
+        const faceapi = {
+            Rect: class { constructor(x, y) { Object.assign(this, { x, y }); } },
+            extractFaces: async (source, boxes) => boxes,
+            nets: { faceLandmark68Net: { detectLandmarks: async (faces) => faces.map((box) => {
+                looks++;
+                return { positions: points.map(({ x, y }) => ({ x: x - box.x, y: y - box.y })) };
+            }) } },
+        };
+        const steady = await steadyLandmarks(faceapi, picture, points, rounds);
+        assert.equal(looks, 3 * rounds);
+        steady.forEach((p, i) => assert.ok(Math.abs(p.x - points[i].x) < 1e-9 && Math.abs(p.y - points[i].y) < 1e-9));
+    }
+});
+
+test('a face too close to the edge for a second look keeps the landmarks it had', async () => {
+    const points = landmarks().map(({ x, y }) => ({ x: x - 1000, y }));
+    assert.equal(await steadyLandmarks({}, { width: 640, height: 480 }, points, 1), points);
+});
+
+test('the measures take the head turn from the first landmarks, the nod and eyes from the steady ones', () => {
+    const measured = faceMeasures({ landmarks: { positions: landmarks({ noseX: 230, open: 3 }) } }, landmarks({ noseX: 200, noseY: 200, open: 10 }));
+    assert.equal(measured.yaw, 0.3);
+    assert.equal(measured.pitch, 0.625);
+    assert.equal(measured.ear, 0.3333);
+});
+
 // --- The browser's step tracker ------------------------------------------------------------
 
-const GUIDE = { min_turn: 0.4, max_front_yaw: 0.12, max_blink_yaw: 0.2, max_blink_pitch: 0.05, blink_ear_ratio: 0.8, reopen_ear_ratio: 0.9 };
+const GUIDE = { min_turn: 0.4, max_front_yaw: 0.12, max_blink_yaw: 0.2, max_blink_pitch: 0.05, blink_ear_ratio: 0.85, reopen_ear_ratio: 0.93 };
 const sample = (yaw, ear = 0.3, faceCount = 1, pitch = 0.5) => ({ faceCount, yaw, pitch, ear });
 
 /** Feed samples and return the steps a picture was taken for, in order. */
 function run(tracker, samples) {
-    const taken = [];
+    return runPictures(tracker, samples).map((picture) => picture.step);
+}
+
+/** Feed samples and keep the pictures as runChallenge does: some replace the last ones taken. */
+function runPictures(tracker, samples) {
+    const pictures = [];
     for (const s of samples) {
         const step = tracker.step;
-        if (tracker.feed(s).capture) taken.push(step);
+        const { capture, replaces } = tracker.feed(s);
+        if (capture) keepPicture(pictures, { step, ...s }, replaces);
     }
-    return taken;
+    return pictures;
+}
+
+/** Past the turn and the front pictures, at the blink step. */
+function atBlink({ ear = 0.3, pitch = 0.5 } = {}) {
+    const tracker = createTracker({ steps: ['left', 'front', 'blink'], guide: GUIDE }, 2);
+    run(tracker, Array(HOLD_SAMPLES).fill(sample(0.6)));
+    run(tracker, Array(6).fill(sample(0, ear, 1, pitch)));
+    assert.equal(tracker.step, 'blink');
+    return tracker;
 }
 
 test('takes one picture per turn once it is held, in the challenge order', () => {
@@ -128,38 +209,91 @@ test('takes the front pictures a few samples apart, then a blink: open, closed, 
     const front = run(tracker, Array(9).fill(sample(0.05, 0.3)));
     assert.deepEqual(front, ['front', 'front', 'front']);
     assert.equal(tracker.step, 'blink');
+
+    // The open-eyes picture is taken once the head has settled
+    assert.deepEqual(run(tracker, Array(OPEN_SAMPLES - 1).fill(sample(0, 0.3))), []);
+    assert.deepEqual(run(tracker, [sample(0, 0.3)]), ['blink']);
     assert.equal(tracker.openEyes, 0.3);
 
     // Looking away pauses the blink; a squint isn't a blink
     assert.deepEqual(run(tracker, [sample(0.5, 0.1)]), []);
-    assert.deepEqual(run(tracker, [sample(0, 0.3), sample(0, 0.26), sample(0, 0.25)]), ['blink']);
-    // A light blink, as webcam landmarks see one, is enough: 80% of the open eyes
-    assert.deepEqual(run(tracker, [sample(0, 0.24)]), ['blink']);
+    assert.deepEqual(run(tracker, [sample(0, 0.27), sample(0, 0.26)]), []);
+    // A light blink, as webcam landmarks see one, is enough: 85% of the open eyes
+    assert.deepEqual(run(tracker, [sample(0, 0.255)]), ['blink']);
     assert.equal(tracker.done, false);
-    assert.deepEqual(run(tracker, [sample(0, 0.25), sample(0, 0.27)]), ['blink']);
+    assert.deepEqual(run(tracker, [sample(0, 0.27), sample(0, 0.28)]), ['blink']);
     assert.equal(tracker.done, true);
     assert.equal(tracker.progress, 1);
     assert.equal(tracker.feed(sample(0)).hint, 'done');
 });
 
-test('looking down and back up is not a blink: the head must stay level with the front pictures', () => {
-    const tracker = createTracker({ steps: ['left', 'front', 'blink'], guide: GUIDE }, 2);
-    run(tracker, Array(HOLD_SAMPLES).fill(sample(0.6)));
-    run(tracker, Array(6).fill(sample(0, 0.3, 1, 0.5)));
-    assert.equal(tracker.step, 'blink');
+test('a head that settles after the front pictures can still blink', () => {
+    // A real scan: the front pictures were taken as the head came back from the turn (nod 0.32),
+    // and it settled at 0.25. Measured against the front pictures, every blink was ignored.
+    const tracker = atBlink({ ear: 0.32, pitch: 0.32 });
+    const settled = (ear) => sample(0.02, ear, 1, 0.25);
+    const pictures = runPictures(tracker, [...Array(6).fill(settled(0.3)), settled(0.24), settled(0.3)]);
+    assert.deepEqual(pictures.map((p) => [p.ear, p.pitch]), [[0.3, 0.25], [0.24, 0.25], [0.3, 0.25]]);
+    assert.equal(tracker.done, true);
+});
+
+test('a head that moves to a new place and stays there takes the open-eyes picture again', () => {
+    const tracker = atBlink();
+    const pictures = runPictures(tracker, [
+        ...Array(OPEN_SAMPLES).fill(sample(0, 0.3, 1, 0.5)),
+        ...Array(OPEN_SAMPLES).fill(sample(0, 0.31, 1, 0.4)),
+        sample(0, 0.2, 1, 0.4), sample(0, 0.31, 1, 0.4),
+    ]);
+    // Three pictures, all with the head where it ended up: the first one was replaced
+    assert.deepEqual(pictures.map((p) => [p.ear, p.pitch]), [[0.31, 0.4], [0.2, 0.4], [0.31, 0.4]]);
+    assert.equal(tracker.done, true);
+});
+
+test('an open-eyes picture taken mid-blink is taken again once the eyes are open', () => {
+    const tracker = atBlink();
+    const pictures = runPictures(tracker, [
+        ...Array(OPEN_SAMPLES).fill(sample(0, 0.22)), // eyes shut as the step began
+        ...Array(OPEN_SAMPLES).fill(sample(0, 0.3)),
+        sample(0, 0.22), sample(0, 0.3),
+    ]);
+    assert.deepEqual(pictures.map((p) => p.ear), [0.3, 0.22, 0.3]);
+    assert.equal(tracker.done, true);
+});
+
+test('the closed-eyes picture is the one with the eyes most shut', () => {
+    const tracker = atBlink();
+    const pictures = runPictures(tracker, [
+        ...Array(OPEN_SAMPLES).fill(sample(0, 0.3)),
+        sample(0, 0.25), sample(0, 0.21), sample(0, 0.24), sample(0, 0.3),
+    ]);
+    assert.deepEqual(pictures.map((p) => p.ear), [0.3, 0.21, 0.3]);
+});
+
+test('looking down and back up is not a blink: the head must stay as level as with the eyes open', () => {
+    const tracker = atBlink();
+    assert.deepEqual(run(tracker, Array(OPEN_SAMPLES).fill(sample(0, 0.3))), ['blink'], 'the open-eyes picture');
     assert.equal(tracker.openPitch, 0.5);
-    assert.deepEqual(run(tracker, [sample(0, 0.3)]), ['blink'], 'the open-eyes picture');
 
     // Nodding down, then up: the eyes read narrower, but the head moved, so no picture
     for (const pitch of [0.58, 0.42]) {
         assert.deepEqual(tracker.feed(sample(0, 0.15, 1, pitch)), { capture: false, hint: 'face_camera' });
     }
-    assert.deepEqual(run(tracker, Array(5).fill(sample(0, 0.3))), []);
+    run(tracker, Array(5).fill(sample(0, 0.3)));
     assert.equal(tracker.done, false);
 
     // A blink with the head level still counts, within the guide's small allowance
     assert.deepEqual(run(tracker, [sample(0, 0.15, 1, 0.53), sample(0, 0.3, 1, 0.48)]), ['blink', 'blink']);
     assert.equal(tracker.done, true);
+});
+
+test('a nod while the eyes are shut starts the blink over', () => {
+    const tracker = atBlink();
+    run(tracker, Array(OPEN_SAMPLES).fill(sample(0, 0.3)));
+    run(tracker, [sample(0, 0.2)]);
+    run(tracker, [sample(0, 0.15, 1, 0.6)]);
+    // The eyes open again after the nod: that is not the end of a blink
+    run(tracker, [sample(0, 0.3)]);
+    assert.equal(tracker.done, false);
 });
 
 test('the blink step looks as often as the detector can, so a short blink is not missed', () => {
@@ -178,8 +312,14 @@ test('a held-up photo never blinks, so the scan never finishes', () => {
     run(tracker, Array(6).fill(sample(0, 0.3)));
     assert.equal(tracker.step, 'blink');
 
+    // The landmarks wobble a few percent on a still picture
+    const wobble = [0, 0.012, -0.01, 0.006, -0.012, 0.003, -0.007];
+    const still = runPictures(tracker, Array.from({ length: 200 }, (_, i) => sample(0, 0.3 + wobble[i % 7], 1, 0.5 + wobble[(i * 3) % 7])));
+    assert.ok(still.every((p) => p.step === 'blink') && still.length <= 1);
+    assert.equal(tracker.done, false);
+
     const taken = run(tracker, Array(200).fill(sample(0, 0.3)));
-    assert.deepEqual(taken, ['blink'], 'only the open-eyes picture');
+    assert.ok(taken.length <= 1, 'no more than the open-eyes picture');
     assert.equal(tracker.done, false);
 });
 
@@ -209,7 +349,7 @@ test('takes as many pictures per step as the server accepts (App\\Support\\FaceL
         const taken = run(tracker, [
             ...Array(HOLD_SAMPLES).fill(sample(-0.6)),
             ...Array(HOLD_SAMPLES).fill(sample(0.6)),
-            ...Array(15).fill(sample(0, 0.3)),
+            ...Array(15 + OPEN_SAMPLES).fill(sample(0, 0.3)),
             sample(0, 0.1), sample(0, 0.3),
         ]);
         const counts = taken.reduce((c, step) => ({ ...c, [step]: (c[step] ?? 0) + 1 }), {});
@@ -365,7 +505,7 @@ test('measures turns, blinks and one person in sample photos, when a folder of t
         if (m.kind === 'left') assert.ok(m.yaw >= 0.3, `${m.name}: ${m.yaw}`);
         if (m.kind === 'right') assert.ok(m.yaw <= -0.3, `${m.name}: ${m.yaw}`);
         if (m.kind === 'front') assert.ok(Math.abs(m.yaw) <= 0.2, `${m.name}: ${m.yaw}`);
-        if (m.kind === 'closed') assert.ok(m.ear <= openEyes * 0.85, `${m.name}: ${m.ear} vs ${openEyes}`);
+        if (m.kind === 'closed') assert.ok(m.ear <= openEyes * 0.88, `${m.name}: ${m.ear} vs ${openEyes}`);
         assert.ok(descriptorDistance(m.descriptor, fronts[0].descriptor) <= 0.7, `${m.name} is the same person`);
     }
 });

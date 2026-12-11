@@ -1,5 +1,14 @@
 # Changelog
 
+## 2026-12-11
+
+- Face scan: blinks at the pre-lab check went unseen or were refused. A screen recording of a failed check and the production logs of its three attempts showed two causes.
+- The browser ignored most blinks. It compared the head's nod in the blink step with the front pictures, which are taken right after the turn, while the head is still coming back. Once the head settled it counted as tilted, so the page kept asking for a level head. The blink step now takes its own open-eyes picture once the head is at rest, takes it again if the head moves and stays there, and keeps the closed-eyes picture with the eyes most shut. `FaceLiveness` likewise compares the blink pictures only with each other.
+- The server refused the blinks the browser did see. Where the landmark model puts the eyelids depends on the box the face detector drew, and the browser and the server use different detectors. `steadyLandmarks()` in `public/js/face-metrics.js` now looks at the face again in three boxes placed by its own eyes, the same on both sides, and averages them. On still eyes the reading now stays within about 3%, so a closed eye counts at 88% of the open eyes on the server (was 85%) and 85% in the browser (was 80%).
+- Eyes that only opened, from shut to half open to open, no longer pass as a blink.
+- Replaying that recording, the old code caught one blink in 20 seconds and then refused it, as in production. The new code caught and passed all 13 it saw, and 5 of 5 at five looks a second. Three still pictures moved about by hand-sized amounts gave no blink in 729 looks. This is one face on one webcam.
+- A failed scan now logs each picture's head turn, nod and eye openness, so the next failure shows which limit it missed. The face fingerprint is never logged.
+
 ## 2026-12-10
 
 - Face scan: looking down or up and back no longer passes the blink step. A nod narrows the eyes in the picture just as a blink does, and nothing measured the head's nod. `headPitch()` in `public/js/face-metrics.js` now measures it: the nose tip's place between the eye corners and the chin. The blink pictures must stay within 0.07 of the front pictures' nod on the server (`FaceLiveness::MAX_BLINK_PITCH`, about 15 degrees). The browser aims for 0.05 and shows "Face the camera with your head level, then blink." while the head is tilted.

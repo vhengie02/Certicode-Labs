@@ -113,17 +113,47 @@ class FaceLivenessTest extends TestCase
 
         // Nor is a squint that stays above the closed line
         $frames = self::goodScan(self::STEPS);
-        $frames[5]['measures']['ear'] = 0.27; // 87% of the open eyes (0.31)
+        $frames[5]['measures']['ear'] = 0.27; // 93% of the open eyes (0.29)
         $this->assertSame('blink', FaceLiveness::judge(self::STEPS, $frames)['reason']);
     }
 
     public function test_a_light_blink_on_a_webcam_counts(): void
     {
-        // Webcam landmarks rarely shut the eye fully: 84% of the open eyes (0.31), then 90%
+        // Webcam landmarks rarely shut the eye fully: 88% of the open eyes (0.29)
         $frames = self::goodScan(self::STEPS);
-        $frames[5]['measures']['ear'] = 0.26;
-        $frames[6]['measures']['ear'] = 0.28;
+        $frames[5]['measures']['ear'] = 0.255;
         $this->assertTrue(FaceLiveness::judge(self::STEPS, $frames)['passed']);
+    }
+
+    public function test_a_blink_is_judged_against_the_open_eyes_beside_it_not_the_front_pictures(): void
+    {
+        // A real scan: the front pictures were taken as the head came back from the turn, nodded
+        // further (0.32) than where it settled to blink (0.24)
+        $frames = self::goodScan(self::STEPS);
+        foreach ([2, 3] as $i) {
+            $frames[$i]['measures']['pitch'] = 0.32;
+        }
+        foreach ([4, 5, 6] as $i) {
+            $frames[$i]['measures']['pitch'] = 0.24;
+        }
+        $this->assertTrue(FaceLiveness::judge(self::STEPS, $frames)['passed']);
+
+        // ...and eyes that only look narrower than in the front pictures did not blink
+        foreach ([4, 5, 6] as $i) {
+            $frames[$i]['measures']['ear'] = 0.2;
+        }
+        $this->assertSame('blink', FaceLiveness::judge(self::STEPS, $frames)['reason']);
+    }
+
+    public function test_eyes_that_only_opened_or_only_closed_did_not_blink(): void
+    {
+        foreach ([[0.2, 0.25, 0.3], [0.3, 0.25, 0.2], [0.2, 0.2, 0.3], [0.3, 0.2, 0.2]] as $ears) {
+            $frames = self::goodScan(self::STEPS);
+            foreach ($ears as $i => $ear) {
+                $frames[4 + $i]['measures']['ear'] = $ear;
+            }
+            $this->assertSame('blink', FaceLiveness::judge(self::STEPS, $frames)['reason'], implode(', ', $ears));
+        }
     }
 
     public function test_the_blink_is_measured_facing_the_camera(): void
@@ -136,7 +166,7 @@ class FaceLivenessTest extends TestCase
 
     public function test_looking_down_or_up_is_not_a_blink(): void
     {
-        // A nod narrows the eyes in the picture: the narrow one must be as level as the front ones
+        // A nod narrows the eyes in the picture: the narrow one must be as level as the open ones
         foreach ([0.6, 0.4] as $pitch) {
             $frames = self::goodScan(self::STEPS);
             $frames[5]['measures']['pitch'] = $pitch;
@@ -214,6 +244,7 @@ class FaceLivenessTest extends TestCase
         $this->assertLessThan(FaceLiveness::MAX_BLINK_PITCH, $guide['max_blink_pitch']);
         $this->assertLessThan(FaceLiveness::BLINK_EAR_RATIO, $guide['blink_ear_ratio']);
         $this->assertGreaterThan(FaceLiveness::REOPEN_EAR_RATIO, $guide['reopen_ear_ratio']);
+        $this->assertGreaterThan(FaceLiveness::BLINK_EAR_RATIO, FaceLiveness::REOPEN_EAR_RATIO);
     }
 
     public function test_measures_keep_the_head_nod_and_refuse_one_out_of_range(): void
