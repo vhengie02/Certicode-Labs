@@ -12,7 +12,7 @@ namespace App\Support;
  *
  * The measures come from public/js/face-metrics.js: `yaw` from -1 to 1 (positive is the
  * student's own left), `pitch` the head's nod from 0 to 1 (higher looking down; compared only
- * with the same scan's front pictures), `ear` the eye aspect ratio (about 0.3 open, lower as the
+ * within the same scan's blink pictures), `ear` the eye aspect ratio (about 0.3 open, lower as the
  * eyes close).
  * The browser guides the student with stricter numbers (guide()), so a scan it sends passes
  * here even though the server measures with a different detector.
@@ -37,20 +37,21 @@ final class FaceLiveness
     public const MAX_BLINK_YAW = 0.3;
 
     /**
-     * ...and with the head about as level as in the front pictures: nod at most this either way
-     * from theirs, about 15 degrees. Looking down or up narrows the eyes in the picture, so
+     * ...and with the head about as level as in the open-eyed pictures beside the closed one: nod
+     * at most this either way from theirs, about 15 degrees. Looking down or up narrows the eyes in the picture, so
      * without it a nod down and back up read as a blink.
      */
     public const MAX_BLINK_PITCH = 0.07;
 
     /**
-     * Closed: eye openness at most this share of the open eyes in the front pictures. Webcam
-     * landmarks rarely shut the eye fully, so a real blink often reads only 75-85%.
+     * Closed: eye openness at most this share of the widest blink picture. Webcam
+     * landmarks rarely shut the eye fully: on a laptop webcam blinks read 70-85%, and open eyes
+     * never under 95%.
      */
-    public const BLINK_EAR_RATIO = 0.85;
+    public const BLINK_EAR_RATIO = 0.88;
 
-    /** Open again after the blink: at least this share. */
-    public const REOPEN_EAR_RATIO = 0.85;
+    /** Open, before and after the blink: at least this share of the widest blink picture. */
+    public const REOPEN_EAR_RATIO = 0.9;
 
     /** Every front and open-eyed picture within this of the front pictures' average face. */
     public const SAME_PERSON_DISTANCE = 0.6;
@@ -74,8 +75,8 @@ final class FaceLiveness
             'max_front_yaw' => 0.12,
             'max_blink_yaw' => 0.2,
             'max_blink_pitch' => 0.05,
-            'blink_ear_ratio' => 0.8,
-            'reopen_ear_ratio' => 0.9,
+            'blink_ear_ratio' => 0.85,
+            'reopen_ear_ratio' => 0.93,
         ];
     }
 
@@ -148,15 +149,15 @@ final class FaceLiveness
 
         $descriptor = FaceIdentity::mean(array_column($front, 'descriptor'));
 
-        $baseline = self::median(array_column($front, 'ear'));
-        if (! self::blinked($byStep[self::BLINK], $baseline, self::median(array_column($front, 'pitch')))) {
+        if (! self::blinked($byStep[self::BLINK])) {
             return self::failed('blink');
         }
 
+        $openEyes = max(array_column($byStep[self::BLINK], 'ear'));
         foreach ($frames as $frame) {
             $m = $frame['measures'];
             $strict = $frame['step'] === self::FRONT
-                || ($frame['step'] === self::BLINK && $m['ear'] >= $baseline * self::BLINK_EAR_RATIO);
+                || ($frame['step'] === self::BLINK && $m['ear'] > $openEyes * self::BLINK_EAR_RATIO);
             $limit = $strict ? self::SAME_PERSON_DISTANCE : self::TURNED_SAME_PERSON_DISTANCE;
             if (FaceIdentity::distance($m['descriptor'], $descriptor) > $limit) {
                 return self::failed('same_person');
@@ -166,32 +167,29 @@ final class FaceLiveness
         return ['passed' => true, 'reason' => null, 'message' => null, 'descriptor' => $descriptor];
     }
 
-    /** The middle value; the upper one of the two middle values for an even count. */
-    private static function median(array $values): float
-    {
-        sort($values);
-
-        return (float) $values[intdiv(count($values), 2)];
-    }
-
     /**
-     * A picture with the eyes closed, then a later one with them open again, facing front with
-     * the head as level as in the front pictures.
+     * A picture with the eyes closed between two with them open, all facing front with the head
+     * level. The blink pictures are compared only with each other, taken moments apart: in the
+     * front pictures the head is still coming back from a turn, so its nod and eyes can read
+     * quite differently.
      */
-    private static function blinked(array $pictures, float $openEyes, float $level): bool
+    private static function blinked(array $pictures): bool
     {
-        if ($openEyes <= 0) {
-            return false;
-        }
-
-        $closedAt = null;
-        foreach ($pictures as $i => $m) {
-            if (abs($m['yaw']) > self::MAX_BLINK_YAW || abs($m['pitch'] - $level) > self::MAX_BLINK_PITCH) {
+        foreach ($pictures as $m) {
+            if (abs($m['yaw']) > self::MAX_BLINK_YAW) {
                 return false;
             }
-            if ($closedAt === null && $m['ear'] <= $openEyes * self::BLINK_EAR_RATIO) {
-                $closedAt = $i;
-            } elseif ($closedAt !== null && $m['ear'] >= $openEyes * self::REOPEN_EAR_RATIO) {
+        }
+
+        $widest = max(array_column($pictures, 'ear'));
+        foreach ($pictures as $i => $closed) {
+            if ($closed['ear'] > $widest * self::BLINK_EAR_RATIO) {
+                continue;
+            }
+            $open = fn (array $m) => $m['ear'] >= $widest * self::REOPEN_EAR_RATIO
+                && abs($m['pitch'] - $closed['pitch']) <= self::MAX_BLINK_PITCH;
+            if (array_filter(array_slice($pictures, 0, $i), $open) !== []
+                && array_filter(array_slice($pictures, $i + 1), $open) !== []) {
                 return true;
             }
         }

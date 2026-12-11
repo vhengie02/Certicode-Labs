@@ -182,13 +182,17 @@ final class FaceScan
         ));
 
         if (! $judged['passed']) {
-            // Which picture lost the face or showed two is otherwise gone with the request
+            // Which picture lost the face, showed two or missed a limit is otherwise gone with
+            // the request. Numbers only: the face fingerprint is never logged.
             Log::info('Face scan did not pass.', [
                 'purpose' => $purpose,
                 'reason' => $judged['reason'],
                 'steps' => array_column($frames, 'step'),
                 'faces' => array_column($measured, 'face_count'),
                 'low_light' => array_column($measured, 'low_light'),
+                'yaw' => array_column($measured, 'yaw'),
+                'pitch' => array_column($measured, 'pitch'),
+                'ear' => array_column($measured, 'ear'),
                 'server_check' => $serverCheck,
             ]);
         }
