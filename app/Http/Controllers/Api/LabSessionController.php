@@ -2452,7 +2452,13 @@ class LabSessionController extends Controller
             'description' => 'During the lab, the face on camera did not match the face enrolled on this account.',
         ], ['face_match' => $faceMatch]);
 
-        return response()->json(['status' => 'success', 'match' => false, 'flagged' => true]);
+        return response()->json([
+            'status' => 'success',
+            'match' => false,
+            'flagged' => true,
+            // Fresh: a confirmed mismatch gives a warning and may stop the attempt
+            'anomaly_warnings' => AnomalyWarnings::forStudent($session->fresh('laboratory')),
+        ]);
     }
 
     /**

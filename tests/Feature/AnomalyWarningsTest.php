@@ -15,6 +15,7 @@ use App\Models\User;
 use App\Notifications\ClassActivityNotification;
 use App\Services\AnomalyWarnings;
 use App\Support\ClassGradebook;
+use App\Support\FaceScan;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Notification;
 use Tests\TestCase;
@@ -136,9 +137,18 @@ class AnomalyWarningsTest extends TestCase
 
     public function test_every_chosen_anomaly_type_counts_and_others_do_not()
     {
+        $serverVerified = ['face_match' => ['result' => 'mismatch', 'server_check' => FaceScan::SERVER_VERIFIED]];
         foreach (array_keys(AnomalyWarnings::STUDENT_MESSAGES) as $type) {
-            $this->assertTrue(AnomalyWarnings::counts(new Anomaly(['type' => $type])), $type);
+            $metadata = $type === 'face_mismatch' ? $serverVerified : null;
+            $this->assertTrue(AnomalyWarnings::counts(new Anomaly(['type' => $type, 'metadata' => $metadata])), $type);
         }
+        // Another face during the lab counts only when the face scan function confirmed it: the
+        // browser's word alone, with the function down, waits for the instructor
+        $this->assertArrayHasKey('face_mismatch', AnomalyWarnings::STUDENT_MESSAGES);
+        $this->assertFalse(AnomalyWarnings::counts(new Anomaly(['type' => 'face_mismatch'])));
+        $this->assertFalse(AnomalyWarnings::counts(new Anomaly(['type' => 'face_mismatch', 'metadata' => ['face_match' => ['result' => 'mismatch', 'server_check' => FaceScan::SERVER_UNAVAILABLE]]])));
+        // A mismatch when resuming a lab blocks the camera check and is a pre-lab flag
+        $this->assertFalse(AnomalyWarnings::counts(new Anomaly(['type' => 'face_mismatch', 'metadata' => $serverVerified + ['pre_lab' => true]])));
         foreach (['too_dark', 'starter_files_kept', 'low_typing_effort', 'camera_check_unusual', 'camera_check_mismatch', 'camera_check_invalid'] as $type) {
             $this->assertFalse(AnomalyWarnings::counts(new Anomaly(['type' => $type])), $type);
         }

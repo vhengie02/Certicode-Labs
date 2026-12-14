@@ -1922,8 +1922,8 @@ function preLabCameraGate(labId, initialSessionId) {
 
         // Every few presence checks, match the face on camera with the enrolled one. Silent, like
         // the presence checks: a mismatch the server confirms flags the attempt for the
-        // instructor (LabSessionController::faceMatch). Only the fingerprint is sent, and the
-        // picture only when the server asks for it.
+        // instructor and gives the student an anomaly warning (LabSessionController::faceMatch).
+        // Only the fingerprint is sent, and the picture only when the server asks for it.
         async maybeMatchFace(video) {
             if (!this.faceScanRequired || !this.activeSessionId || this.faceMatchRunning) return;
             this.proctorChecks++;
@@ -1944,9 +1944,14 @@ function preLabCameraGate(labId, initialSessionId) {
                     });
                     return res.json();
                 };
-                const reply = await send({ descriptor: face.descriptor });
+                let reply = await send({ descriptor: face.descriptor });
                 if (reply.send_picture) {
-                    await send({ descriptor: face.descriptor, image_base64: face.image_base64 });
+                    reply = await send({ descriptor: face.descriptor, image_base64: face.image_base64 });
+                }
+                // A mismatch the server confirmed gives a warning, and may stop the attempt
+                if (reply && reply.anomaly_warnings) {
+                    this.anomalyWarnings = reply.anomaly_warnings;
+                    if (reply.anomaly_warnings.stopped) this.sendPing();
                 }
             } catch (e) {
                 console.warn('Face match check failed:', e);

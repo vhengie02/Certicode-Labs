@@ -1,5 +1,13 @@
 # Changelog
 
+## 2026-12-15
+
+- A change of student during a lab now gives the student an anomaly warning. Until now the in-lab face check flagged it for the instructor only, so it never counted toward the three warnings and never stopped an attempt.
+- Only a `face_mismatch` the face scan function confirmed counts. The student is told "The face on camera did not match the face enrolled on this account." The third warning runs the lab's anomaly mode like any other: automatic mode stops and submits the attempt, manual mode asks the instructor to decide.
+- A mismatch judged by the browser alone, with the function down, is still flagged for the instructor at medium severity but gives no warning. The match distances come from sample photos, not webcams, so the browser's word alone isn't enough to count against a student.
+- A mismatch while resuming a lab is unchanged: it blocks the camera check and gives no warning.
+- `POST /v1/sessions/{id}/face-match` now returns `anomaly_warnings` with a flag, so the lab page shows the warning at once instead of at the next ping. VS Code shows it at its next ping, with no extension update.
+
 ## 2026-12-11
 
 - Face scan: blinks at the pre-lab check went unseen or were refused. A screen recording of a failed check and the production logs of its three attempts showed two causes.

@@ -5,6 +5,7 @@ namespace App\Services;
 use App\Models\Anomaly;
 use App\Models\Laboratory;
 use App\Models\LabSession;
+use App\Support\FaceScan;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 
@@ -41,13 +42,25 @@ class AnomalyWarnings
         'excessive_tab_switch' => 'You switched away from the lab several times in a short time.',
         'no_face' => 'The camera could not see your face.',
         'multiple_faces' => 'The camera saw more than one person.',
+        'face_mismatch' => 'The face on camera did not match the face enrolled on this account.',
         'idle_timeout' => 'No activity was seen in the lab for a long time.',
     ];
 
     public static function counts(Anomaly $anomaly): bool
     {
-        return array_key_exists($anomaly->type, self::STUDENT_MESSAGES)
-            && empty(($anomaly->metadata ?? [])['pre_lab']);
+        $metadata = $anomaly->metadata ?? [];
+        if (! array_key_exists($anomaly->type, self::STUDENT_MESSAGES) || ! empty($metadata['pre_lab'])) {
+            return false;
+        }
+
+        // A change of student during the lab counts only when the face scan function confirmed
+        // it. The browser's word alone (the function down) still flags it for the instructor,
+        // but the match distances aren't tuned on webcams yet, so it gives no warning.
+        if ($anomaly->type === 'face_mismatch') {
+            return ($metadata['face_match']['server_check'] ?? null) === FaceScan::SERVER_VERIFIED;
+        }
+
+        return true;
     }
 
     /**
