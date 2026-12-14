@@ -83,6 +83,7 @@ Instructors configure lab accessibility independently of participation mode (Sol
   * **Added File Check**: Flags a code file of 5 or more lines that appears in the lab folder without being written in the editor, such as one copied in from the file explorer, downloaded, or written by another program. Added files are sent with the lab, so a whole pasted file would otherwise go unflagged. Files a teammate shares and copies of the student's own lab files are not flagged.
   * **Large Insert Check**: Flags 100 or more characters of code that arrive without being typed or pasted, such as from an AI tool. Blocks that arrive within a few seconds count as one insert. Generated code and large snippets can also raise it, so the flag is medium severity.
 * **Focus-Lost Tracking**: Hooks OS-level VS Code window focus (`onDidChangeWindowState`), ignoring sidebar tab switches and the extension's own modal dialogs (native windows on Windows).
+* **Three Warnings, Then the Lab's Anomaly Mode**: A counted flag gives the student a warning, at most one every two minutes. The third runs the mode set on the lab: **Alert me** (the instructor stops or pauses the attempt, or deducts points), **Pause and wait for me** (the attempt is paused at once), or **Stop and submit**. A paused attempt takes no grading and its time stands still in an open lab; VS Code makes the lab's code files read-only meanwhile. The instructor resumes it, with the warnings started over, or stops it.
 
 ### 6. Camera Presence Gate & Continuous Verification
 * **Pre-Lab Gate**: Requires browser webcam permission and passes on-device face detection (face-api) before the lab workspace is unlocked. A dim room gets a stronger check on a brightened frame, but a face must still be detected. A pass in a dim room is recorded for the instructor. Three failed checks in a row lock the lab for 15 minutes and alert the instructor. Every way of starting a lab needs a recent pass. Detection runs in the browser, and the server refuses pictures the lab page can't have taken. With `FACE_COUNT_ENABLED` on, the `api/face-count.js` function counts the faces in the passing picture again on the server, and a different count flags the attempt for the instructor. Without face scans, nothing can tell a real photo of the student held up to the camera from the student, so the check deters and doesn't prove presence.
@@ -243,7 +244,7 @@ php artisan schedule:work
 The companion extension enables students to code in their native VS Code editor with starter files, live task checklists, diff pill counters, and proctoring telemetry.
 
 ### Installing Pre-built VSIX
-The pre-compiled extension package (**v1.11.8**) is maintained in `public/downloads/certicode-labs.vsix`:
+The pre-compiled extension package (**v1.11.9**) is maintained in `public/downloads/certicode-labs.vsix`:
 
 ```bash
 code --install-extension public/downloads/certicode-labs.vsix --force

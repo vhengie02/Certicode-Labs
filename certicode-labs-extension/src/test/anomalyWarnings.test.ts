@@ -15,7 +15,7 @@ function warnings(number: number, extra: Record<string, unknown> = {}) {
         stopped: false,
         deduction: null,
         latest: { number, message: 'Code pasted from outside the lab was detected.', at: `2026-11-30T10:0${number}:00+00:00` },
-        next_step: 'After 3 warnings your instructor is alerted and may stop your attempt or deduct points.',
+        next_step: 'After 3 warnings your instructor is alerted and may stop or pause your attempt, or deduct points.',
         ...extra,
     };
 }

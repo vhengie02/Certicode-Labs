@@ -12,8 +12,9 @@ use Illuminate\Support\Facades\Log;
 /**
  * Three warnings, then an anomaly action. A flag of a counted type on an attempt in progress
  * gives the student a warning, up to MAX_WARNINGS. The last one runs the lab's anomaly mode:
- * automatic closes and submits the attempt at once, manual alerts the instructor, who stops
- * it or deducts points (see InstructorMonitoringController).
+ * automatic closes and submits the attempt at once, pause pauses it until the instructor
+ * resumes or stops it, manual alerts the instructor, who stops it, pauses it or deducts points
+ * (see InstructorMonitoringController).
  *
  * Every flag is still recorded and shown to the instructor as before. The student is told
  * only that something was seen and which warning it was, never the snippet or the picture.
@@ -154,9 +155,28 @@ class AnomalyWarnings
             return;
         }
 
+        if ($lab?->isPauseAnomalyMode()) {
+            if (! $session->pauseForAnomalies()) {
+                return;
+            }
+            $session->notifyStudents(
+                "Lab paused: {$lab->title}",
+                "Your attempt at '{$lab->title}' was paused after {$max} anomaly warnings. Your instructor will resume or stop it.",
+                null,
+                'lab',
+                false
+            );
+            $lab->notifyInstructor(
+                "Attempt paused after {$max} warnings: {$lab->title}",
+                "{$student} got {$max} anomaly warnings in '{$lab->title}', so the attempt was paused and its time stands still. Open monitoring to resume or stop it."
+            );
+
+            return;
+        }
+
         $lab?->notifyInstructor(
             "Decision needed: {$lab->title}",
-            "{$student} got {$max} anomaly warnings in '{$lab->title}'. Open monitoring to stop the attempt or deduct points."
+            "{$student} got {$max} anomaly warnings in '{$lab->title}'. Open monitoring to stop the attempt, pause it or deduct points."
         );
     }
 
@@ -164,7 +184,7 @@ class AnomalyWarnings
      * What the student is shown about their warnings: the count, the latest warning, and what
      * the lab does at the limit. Never the flag's details.
      *
-     * @return array{count: int, max: int, mode: string, limit_reached: bool, stopped: bool, deduction: ?float, latest: ?array{number: int, message: string, at: ?string}, next_step: string}
+     * @return array{count: int, max: int, mode: string, limit_reached: bool, stopped: bool, paused: bool, deduction: ?float, latest: ?array{number: int, message: string, at: ?string}, next_step: string}
      */
     public static function forStudent(LabSession $session): array
     {
@@ -194,13 +214,18 @@ class AnomalyWarnings
             'mode' => $mode,
             'limit_reached' => $count >= $max,
             'stopped' => $session->anomaly_stopped_at !== null,
+            // The lab page and VS Code hold the student's work while this is true
+            'paused' => $session->isPaused(),
             'deduction' => $session->anomaly_deduction !== null ? (float) $session->anomaly_deduction : null,
             'latest' => $latest,
             'next_step' => match (true) {
                 $session->anomaly_stopped_at !== null => "Your attempt was stopped and submitted after {$max} warnings.",
-                $count >= $max => 'Your instructor has been alerted and may stop your attempt or deduct points.',
+                $session->isPaused() && $session->paused_by !== null => "Your instructor paused your attempt after {$max} warnings. They will resume or stop it.",
+                $session->isPaused() => "Your attempt is paused after {$max} warnings. Your instructor will resume or stop it.",
+                $count >= $max => 'Your instructor has been alerted and may stop or pause your attempt, or deduct points.',
                 $mode === Laboratory::ANOMALY_MODE_AUTOMATIC => "After {$max} warnings your attempt is stopped and submitted.",
-                default => "After {$max} warnings your instructor is alerted and may stop your attempt or deduct points.",
+                $mode === Laboratory::ANOMALY_MODE_PAUSE => "After {$max} warnings your attempt is paused until your instructor resumes or stops it.",
+                default => "After {$max} warnings your instructor is alerted and may stop or pause your attempt, or deduct points.",
             },
         ];
     }

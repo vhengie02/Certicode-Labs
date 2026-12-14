@@ -340,6 +340,7 @@ class InstructorMonitoringController extends Controller
                     'overridden_by_name' => $s->overriddenByUser->name ?? null,
                     'anomaly_warning_count' => (int) $s->anomaly_warning_count,
                     'needs_anomaly_decision' => $s->needsAnomalyDecision(),
+                    'paused' => $s->isPaused(),
                     'anomaly_stopped_at' => $s->anomaly_stopped_at?->toIso8601String(),
                     'anomaly_deduction' => $s->anomaly_deduction,
                     'anomalies' => $s->anomalies->map(function ($a) {
@@ -497,16 +498,7 @@ class InstructorMonitoringController extends Controller
             return $this->anomalyActionResponse($request, false, 'A submit is being graded for this attempt. Its grade lands instead.', $session, 409);
         }
 
-        TelemetryLog::create([
-            'lab_session_id' => $session->id,
-            'event_type' => 'anomaly_stop',
-            'payload' => [
-                'instructor_id' => Auth::id(),
-                'instructor_name' => Auth::user()->name ?? 'Instructor',
-                'warning_count' => $session->anomaly_warning_count,
-                'timestamp' => now()->toIso8601String(),
-            ],
-        ]);
+        $this->logAnomalyAction($session, 'anomaly_stop');
 
         $labTitle = $session->laboratory->title ?? 'your lab';
         $session->notifyStudents(
@@ -516,6 +508,82 @@ class InstructorMonitoringController extends Controller
         );
 
         return $this->anomalyActionResponse($request, true, 'Attempt stopped and submitted.', $session);
+    }
+
+    /**
+     * Pause a student's attempt after their anomaly warnings (manual mode): it takes no grading
+     * and its time limit stands still until the instructor resumes or stops it. Only this
+     * student's attempt: teammates keep working.
+     */
+    public function pauseForAnomalies(Request $request, int $id)
+    {
+        $this->authorizeInstructor();
+
+        $session = LabSession::with(['user', 'laboratory'])->findOrFail($id);
+        $this->authorizeSessionManager($session);
+
+        if ($session->status !== 'in_progress') {
+            return $this->anomalyActionResponse($request, false, 'This attempt has already ended.', $session, 409);
+        }
+        if ($session->anomaly_limit_reached_at === null) {
+            return $this->anomalyActionResponse($request, false, 'An attempt can be paused once the student has '.AnomalyWarnings::MAX_WARNINGS.' anomaly warnings.', $session, 409);
+        }
+        if (! $session->pauseForAnomalies(Auth::id())) {
+            return $this->anomalyActionResponse($request, false, 'This attempt is paused already.', $session, 409);
+        }
+
+        $this->logAnomalyAction($session, 'anomaly_pause');
+
+        $labTitle = $session->laboratory->title ?? 'your lab';
+        $session->notifyStudents(
+            "Lab paused: {$labTitle}",
+            "Your instructor paused your attempt at '{$labTitle}' after your anomaly warnings. Your time stands still until they resume or stop it.",
+            wholeTeam: false,
+        );
+
+        return $this->anomalyActionResponse($request, true, 'Attempt paused. Its time stands still until you resume or stop it.', $session);
+    }
+
+    /**
+     * Resume a paused attempt. Its time limit carries on from where it stood, and the student's
+     * anomaly warnings start over.
+     */
+    public function resumeFromPause(Request $request, int $id)
+    {
+        $this->authorizeInstructor();
+
+        $session = LabSession::with(['user', 'laboratory'])->findOrFail($id);
+        $this->authorizeSessionManager($session);
+
+        if (! $session->resumeFromPause()) {
+            return $this->anomalyActionResponse($request, false, 'This attempt is not paused.', $session, 409);
+        }
+
+        $this->logAnomalyAction($session, 'anomaly_resume');
+
+        $labTitle = $session->laboratory->title ?? 'your lab';
+        $session->notifyStudents(
+            "Lab resumed: {$labTitle}",
+            "Your instructor resumed your attempt at '{$labTitle}'. Your time carries on from where it stopped, and your anomaly warnings start over.",
+            wholeTeam: false,
+        );
+
+        return $this->anomalyActionResponse($request, true, 'Attempt resumed. The student\'s warnings start over.', $session);
+    }
+
+    /** Record an instructor's anomaly action on the attempt's timeline. */
+    private function logAnomalyAction(LabSession $session, string $event): void
+    {
+        TelemetryLog::create([
+            'lab_session_id' => $session->id,
+            'event_type' => $event,
+            'payload' => [
+                'instructor_id' => Auth::id(),
+                'instructor_name' => Auth::user()->name ?? 'Instructor',
+                'warning_count' => $session->anomaly_warning_count,
+                'timestamp' => now()->toIso8601String(),
+            ],
+        ]);
     }
 
     /**
@@ -596,6 +664,7 @@ class InstructorMonitoringController extends Controller
                     'status' => $session->status,
                     'anomaly_warning_count' => $session->anomaly_warning_count,
                     'anomaly_stopped_at' => $session->anomaly_stopped_at?->toIso8601String(),
+                    'paused' => $session->isPaused(),
                     'anomaly_deduction' => $session->anomaly_deduction,
                     'anomaly_deduction_reason' => $session->anomaly_deduction_reason,
                     'performance_score' => $session->performance_score,

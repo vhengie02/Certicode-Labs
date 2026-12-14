@@ -692,12 +692,9 @@ class LabSessionController extends Controller
             $timeLimitSeconds = $lab->getLiveTotalDurationSeconds();
         } else {
             $timeLimitSeconds = ($lab->time_limit ?? 0) * 60;
-            $endTime = $session->ended_at ?? now();
-            // A team's clock starts when its first teammate opens the lab
-            $clockStart = $session->clockStartedAt();
-            $elapsedSeconds = ($clockStart && $endTime->gte($clockStart))
-                ? (int) $clockStart->diffInSeconds($endTime, true)
-                : 0;
+            // A team's clock starts when its first teammate opens the lab, and stands still
+            // while the attempt is paused
+            $elapsedSeconds = $session->clockStartedAt() ? $session->clockElapsedSeconds() : 0;
             $timeRemainingSeconds = $timeLimitSeconds > 0 ? max(0, $timeLimitSeconds - $elapsedSeconds) : 0;
         }
 
@@ -1227,6 +1224,16 @@ class LabSessionController extends Controller
      */
     private function attemptClosedResponse(LabSession $session)
     {
+        // Paused, not closed: the student waits for the instructor, and the work stays
+        if ($session->isPaused()) {
+            return response()->json([
+                'error' => 'attempt_paused',
+                'message' => 'Your attempt is paused after '.AnomalyWarnings::MAX_WARNINGS.' anomaly warnings. Your instructor will resume or stop it.',
+                'session_status' => $session->status,
+                'anomaly_warnings' => AnomalyWarnings::forStudent($session),
+            ], 409);
+        }
+
         return response()->json([
             'error' => 'session_not_in_progress',
             'message' => $session->status === 'in_progress'
@@ -1956,8 +1963,8 @@ class LabSessionController extends Controller
         $session->update($updateData);
 
         $timeLimitSec = $session->timeLimitSeconds();
-        $clockStart = $session->clockStartedAt();
-        $elapsed = $clockStart ? (int) $clockStart->diffInSeconds(now(), true) : 0;
+        // Stands still while the attempt is paused
+        $elapsed = $session->clockStartedAt() ? $session->clockElapsedSeconds() : 0;
         $remainingSeconds = $timeLimitSec !== null ? max(0, $timeLimitSec - $elapsed) : 0;
         if ($lab && $lab->isLiveLab()) {
             $remainingSeconds = $lab->getRemainingLiveSeconds();

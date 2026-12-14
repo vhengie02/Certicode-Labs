@@ -241,7 +241,7 @@ class AnomalyWarningsTest extends TestCase
         $this->threeWarnings()
             ->assertJsonPath('anomaly_warnings.limit_reached', true)
             ->assertJsonPath('anomaly_warnings.stopped', false)
-            ->assertJsonPath('anomaly_warnings.next_step', 'Your instructor has been alerted and may stop your attempt or deduct points.');
+            ->assertJsonPath('anomaly_warnings.next_step', 'Your instructor has been alerted and may stop or pause your attempt, or deduct points.');
 
         $session = $this->session->fresh();
         $this->assertSame('in_progress', $session->status);
