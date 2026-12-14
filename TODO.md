@@ -340,12 +340,14 @@ This document outlines the final feature specifications, implementation tasks, a
   - Terms, Privacy Policy (new "Face scan and face data" section), sign-up consent and the lab monitoring notice updated; `terms_version` and `monitoring_version` raised to 2026-11-30.
   - Off until `FACE_SCAN_ENABLED=true`. Tests: [`FaceEnrollmentTest.php`](tests/Feature/FaceEnrollmentTest.php), [`FaceLivenessTest.php`](tests/Unit/FaceLivenessTest.php), [`face-verify.test.js`](tests/js/face-verify.test.js).
   - Measured locally on 22 faces cropped from face-api's sample photos: about 0.75 s per 640x480 picture warm, so a scan of 7 pictures takes about 5 s. Different people came within 0.5 in 3 of 210 pairs and within 0.6 in 16.
+- [x] **Face scans turned on (checked 2026-12-08)**:
+  - The `face_enrollments` migration is in prod's `migrations` table (batch 10). `FACE_ANALYZE_URL` is set on Vercel and `FACE_SCAN_ENABLED=true` since 2026-12-01; the production deploy of 2026-12-04 is newer than both. `POST /api/face-analyze` answers 401 without the secret.
+  - Server face count: `FACE_COUNT_ENABLED=true`, and `POST /api/face-count` answers 401 without the secret.
 - [ ] **Follow-ups**:
-  - Turn on face scans: run the `face_enrollments` migration on Supabase by hand, set `FACE_ANALYZE_URL` (and `FACE_ANALYZE_SECRET`, or reuse `FACE_COUNT_SECRET`) on Vercel, deploy, check `POST /api/face-analyze` answers 401 without the secret, then set `FACE_SCAN_ENABLED=true` and redeploy. Every student is then sent to the scan at their next sign-in.
   - Try the scan with real webcams: the turn (0.3) and front (0.2) limits and the match distances come from sample photos, not webcams. The blink limit (0.88 of open eyes) was set on one webcam recording in Dec 2026; try it on more faces, glasses and slow laptops. Run `FACE_VERIFY_SAMPLES=<folder> npm test` with one person's left, right, front and eyes-closed pictures.
   - Not stopped by the scan: a live deepfake fed in as a virtual camera, or the student's own scan pictures saved and re-encoded. The in-lab face check is the backstop.
   - Tune face-detection thresholds (0.10–0.20) against real webcams, especially with a real face in a dim room.
-  - Server face count: `FACE_COUNT_SECRET`, `FACE_COUNT_URL` and `FACE_COUNT_ENABLED` are set on Vercel (2026-11-17), and `POST /api/face-count` answers 401 without the secret (checked 2026-12-01). Confirm `FACE_COUNT_ENABLED` is `true`, then watch `camera_check_mismatch` flags and `server_check: unavailable` checks for a week; dim rooms may disagree, since the server sees one JPEG and not the live video.
+  - Server face count: watch `camera_check_mismatch` flags and `server_check: unavailable` checks for a week; dim rooms may disagree, since the server sees one JPEG and not the live video.
   - After deploying, check on the live site that the face models load and that a lab can't start without passing the camera check.
   - Delete legacy public snapshot files under `storage/app/public/anomalies/` once no longer needed.
 - [x] **Automated Test Coverage ([`TelemetryAndProctoringTest.php`](file:///C:/Users/vheng/PROJECTS/Certicode%20Labs/tests/Feature/TelemetryAndProctoringTest.php))**:
@@ -490,11 +492,13 @@ A multi-agent audit found 93 issues (5 critical, 17 high). All criticals and hig
 - [x] **Critical fixes**: Google sign-in account takeover, student code running on the server without a remote code runner, grade forging through `/execute`, real credentials as config defaults, module attachments lost on Vercel's temporary disk.
 - [x] **High fixes**: rate limits on sign-in, mail, codes and grading; lesson HTML sanitised; Gmail-link code capped and expiring; classes with certificates can't be deleted; extension state read from telemetry instead of the per-request cache; demo seeders blocked in production; Supabase signup trigger no longer takes the role from signup data.
 - [x] **Attachments in Supabase Storage**: uploads and downloads go straight between the browser and storage through 5-minute signed URLs, so files up to 20 MB work despite Vercel's 4.5 MB request limit.
+- [x] **Owner follow-ups done (checked 2026-12-08)**:
+  - The `2026_10_18_000000_stop_taking_role_from_supabase_signup_metadata` migration is in prod's `migrations` table (batch 1).
+  - `DB_URL`, `ATTACHMENTS_DISK` and `SUPABASE_STORAGE_*` are set on Vercel.
+  - `VSCODE_EXTENSION_MIN_VERSION` defaults to 1.11.4 in `config/services.php`, past the 1.8.0 this list asked for.
 - [ ] **Follow-ups (owner)**:
   - Finish the post-audit production checklist (credentials, Supabase Auth settings, demo accounts). The details are kept outside this public repo.
-  - Run the `2026_10_18_000000_stop_taking_role_from_supabase_signup_metadata` migration on Supabase.
-  - Set the Vercel env vars: `DB_URL` (or `DB_*`), `ATTACHMENTS_DISK=supabase` and `SUPABASE_STORAGE_*`; set the bucket file-size limit to at least 20 MB.
-  - Raise `VSCODE_EXTENSION_MIN_VERSION` to 1.8.0 if every student should update (1.8.0 survives window reloads).
+  - Set the Supabase bucket file-size limit to at least 20 MB.
 - [ ] **Follow-ups (code)**:
   - Try a real upload to the Supabase bucket after deploying.
   - Work through the audit's other medium and low findings. The full list is kept outside this public repo.
