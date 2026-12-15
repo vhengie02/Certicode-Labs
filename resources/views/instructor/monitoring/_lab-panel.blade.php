@@ -263,6 +263,9 @@
                 'warning_count' => (int) $s->anomaly_warning_count,
                 'needs_anomaly_decision' => $s->needsAnomalyDecision(),
                 'anomaly_limit_reached' => $s->anomaly_limit_reached_at !== null,
+                'paused' => $s->isPaused(),
+                'paused_by_system' => $s->isPaused() && $s->paused_by === null,
+                'paused_since' => $s->isPaused() ? \App\Support\DisplayTime::in($s->paused_at)?->format('M j, H:i') : null,
                 'anomaly_stopped_at' => \App\Support\DisplayTime::in($s->anomaly_stopped_at)?->format('M j, H:i'),
                 'anomaly_stopped_by_system' => $s->anomaly_stopped_at !== null && $s->anomaly_stopped_by === null,
                 'grade_before_deduction' => $s->gradeBeforeDeduction(),
@@ -437,7 +440,11 @@
                             <div class="flex items-center justify-end xl:justify-start gap-2 text-sm {{ $stateStyles['text'] }}" title="{{ ['active' => 'Heartbeat in the last 75 seconds', 'idle' => 'No heartbeat for over a minute', 'offline' => 'No heartbeat for over 5 minutes', 'completed' => 'Finished and graded', 'abandoned' => 'Ran out of time without submitting'][$state] ?? '' }}">
                                 <span class="w-2 h-2 rounded-full shrink-0 {{ $stateStyles['dot'] }} {{ $state === 'active' ? 'animate-pulse motion-reduce:animate-none' : '' }}" aria-hidden="true"></span>
                                 {{ $stateLabels[$state] ?? ucfirst($state) }}
-                                @if($session->needsAnomalyDecision())
+                                @if($session->isPaused())
+                                    <button type="button" @click="openStudent({{ $session->id }}, 'overview')"
+                                            class="inline-flex items-center h-5 px-1.5 rounded-md text-[11px] font-medium bg-amber-400/10 text-amber-200 border border-amber-400/30 hover:bg-amber-400/15"
+                                            title="Paused after {{ $maxWarnings }} anomaly warnings: resume or stop the attempt">Paused</button>
+                                @elseif($session->needsAnomalyDecision())
                                     <button type="button" @click="openStudent({{ $session->id }}, 'overview')"
                                             class="inline-flex items-center h-5 px-1.5 rounded-md text-[11px] font-medium bg-red-500/10 text-red-300 border border-red-500/30 hover:bg-red-500/15"
                                             title="{{ $maxWarnings }}/{{ $maxWarnings }} warnings: stop the attempt or deduct points">Decide</button>
@@ -800,8 +807,15 @@
                                 <p class="text-xs text-[#a3a3a3]" x-text="warningStatus(student)"></p>
                                 <template x-if="student.anomaly_limit_reached || student.anomaly_deduction !== null">
                                     <div class="space-y-3">
-                                        <button type="button" x-show="student.status === 'in_progress' && !anomalyMode.automatic" @click="stopForAnomalies()" :disabled="anomalyBusy"
-                                                class="h-9 px-4 rounded-lg border border-red-500/40 text-sm font-medium text-red-300 hover:bg-red-500/10 transition-[color,background-color,border-color,scale] active:scale-[0.97] disabled:opacity-50">Stop and submit the attempt</button>
+                                        <div class="flex flex-wrap gap-2" x-show="student.status === 'in_progress' && (student.paused || !anomalyMode.automatic)">
+                                            <button type="button" x-show="student.paused" @click="resumeFromPause()" :disabled="anomalyBusy"
+                                                    class="h-9 px-4 rounded-lg bg-[#3ecf8e] text-sm font-semibold text-[#0f0f0f] hover:bg-[#3ecf8e]/90 transition-[color,background-color,border-color,scale] active:scale-[0.97] disabled:opacity-50">Resume the attempt</button>
+                                            <button type="button" x-show="!student.paused && student.anomaly_limit_reached && !anomalyMode.automatic" @click="pauseForAnomalies()" :disabled="anomalyBusy"
+                                                    class="h-9 px-4 rounded-lg border border-amber-400/40 text-sm font-medium text-amber-200 hover:bg-amber-400/10 transition-[color,background-color,border-color,scale] active:scale-[0.97] disabled:opacity-50">Pause the attempt</button>
+                                            <button type="button" @click="stopForAnomalies()" :disabled="anomalyBusy"
+                                                    class="h-9 px-4 rounded-lg border border-red-500/40 text-sm font-medium text-red-300 hover:bg-red-500/10 transition-[color,background-color,border-color,scale] active:scale-[0.97] disabled:opacity-50">Stop and submit the attempt</button>
+                                        </div>
+                                        <p x-show="student.paused" class="text-xs text-[#888888]">Resuming starts the student's warnings over, and their time carries on from where it stopped.</p>
                                         <form @submit.prevent="deductForAnomalies()" class="grid grid-cols-[6.5rem_minmax(0,1fr)_auto] items-end gap-2">
                                             <label class="block">
                                                 <span class="block text-xs text-[#888888] mb-1">Points off</span>
@@ -1144,7 +1158,10 @@ function instructorMonitor() {
 
         // Anomaly warnings: the lab's mode, and the stop / deduct actions in the drawer
         maxWarnings: {{ \App\Services\AnomalyWarnings::MAX_WARNINGS }},
-        anomalyMode: { automatic: {{ $laboratory->isAutomaticAnomalyMode() ? 'true' : 'false' }} },
+        anomalyMode: {
+            automatic: {{ $laboratory->isAutomaticAnomalyMode() ? 'true' : 'false' }},
+            pause: {{ $laboratory->isPauseAnomalyMode() ? 'true' : 'false' }},
+        },
         deductionPointsInput: '',
         deductionReasonInput: '',
         anomalyBusy: false,
@@ -1156,11 +1173,16 @@ function instructorMonitor() {
             if (s.anomaly_stopped_at) {
                 return (s.anomaly_stopped_by_system ? 'Stopped and submitted automatically' : 'You stopped and submitted it') + ' on ' + s.anomaly_stopped_at + '.';
             }
+            if (s.paused) {
+                return (s.paused_by_system ? 'Paused automatically' : 'You paused it') + ' on ' + s.paused_since
+                    + '. No grading, and the time stands still until you resume or stop it.'
+                    + (s.anomaly_deduction !== null ? ' You deducted ' + this.formatScore(s.anomaly_deduction) + ' points.' : '');
+            }
             if (s.anomaly_deduction !== null) return 'You deducted ' + this.formatScore(s.anomaly_deduction) + ' points.';
-            if (s.needs_anomaly_decision) return 'This student reached ' + max + ' warnings. Stop the attempt or deduct points.';
-            return this.anomalyMode.automatic
-                ? 'At ' + max + ' warnings the attempt is stopped and submitted.'
-                : 'At ' + max + ' warnings you are alerted to stop the attempt or deduct points.';
+            if (s.needs_anomaly_decision) return 'This student reached ' + max + ' warnings. Stop or pause the attempt, or deduct points.';
+            if (this.anomalyMode.automatic) return 'At ' + max + ' warnings the attempt is stopped and submitted.';
+            if (this.anomalyMode.pause) return 'At ' + max + ' warnings the attempt is paused until you resume or stop it.';
+            return 'At ' + max + ' warnings you are alerted to stop or pause the attempt, or deduct points.';
         },
         anomalyRequest(url, body) {
             this.anomalyBusy = true;
@@ -1189,6 +1211,14 @@ function instructorMonitor() {
         stopForAnomalies() {
             if (!this.student) return;
             this.anomalyRequest(`/instructor/sessions/${this.student.id}/anomaly-stop`);
+        },
+        pauseForAnomalies() {
+            if (!this.student) return;
+            this.anomalyRequest(`/instructor/sessions/${this.student.id}/anomaly-pause`);
+        },
+        resumeFromPause() {
+            if (!this.student) return;
+            this.anomalyRequest(`/instructor/sessions/${this.student.id}/anomaly-resume`);
         },
         deductForAnomalies() {
             if (!this.student) return;
@@ -1502,7 +1532,9 @@ function instructorMonitor() {
             if (Number(anomaly.warning_number) === this.maxWarnings) {
                 this.liveUpdateMessage = this.anomalyMode.automatic
                     ? `${who} got ${this.maxWarnings} warnings, so the attempt was stopped and submitted.`
-                    : `${who} got ${this.maxWarnings} warnings. Refresh to stop the attempt or deduct points.`;
+                    : (this.anomalyMode.pause
+                        ? `${who} got ${this.maxWarnings} warnings, so the attempt was paused. Refresh to resume or stop it.`
+                        : `${who} got ${this.maxWarnings} warnings. Refresh to stop or pause the attempt, or deduct points.`);
                 return;
             }
             this.liveUpdateMessage = `New flag from ${who}: ${label.charAt(0).toUpperCase() + label.slice(1)}.`

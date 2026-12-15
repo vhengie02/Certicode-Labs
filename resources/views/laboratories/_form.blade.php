@@ -160,9 +160,10 @@
             <fieldset>
                 <legend class="ui-label">After {{ \App\Services\AnomalyWarnings::MAX_WARNINGS }} anomaly warnings</legend>
                 <p class="ui-hint -mt-1 mb-3">A paste from outside the lab, code added without typing, leaving VS Code often, the camera missing the student or seeing someone else, or a long idle spell each give the student a warning, at most one every two minutes.</p>
-                <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
+                <div class="grid grid-cols-1 md:grid-cols-3 gap-3">
                     @foreach ([
-                        'manual' => ['Alert me', 'You are alerted and choose, for that student, to stop the attempt or deduct points.'],
+                        'manual' => ['Alert me', 'You are alerted and choose, for that student, to stop the attempt, pause it or deduct points.'],
+                        'pause' => ['Pause and wait for me', 'The attempt is paused at once: no grading, and its time stands still until you resume or stop it.'],
                         'automatic' => ['Stop and submit', 'The attempt is stopped and submitted as it stands, without waiting for you.'],
                     ] as $value => [$label, $text])
                         <label class="relative flex cursor-pointer flex-col rounded-xl border p-4 transition-colors has-[:checked]:border-[#3ecf8e] has-[:checked]:bg-[#3ecf8e]/[0.05] border-[#2e2e2e] bg-[#141414] hover:border-[#383838]">

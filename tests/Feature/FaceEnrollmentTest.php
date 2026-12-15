@@ -11,6 +11,7 @@ use App\Models\SchoolClass;
 use App\Models\TelemetryLog;
 use App\Models\User;
 use App\Notifications\CameraFlagNotification;
+use App\Services\AnomalyWarnings;
 use App\Support\AccountDeletion;
 use App\Support\FaceScan;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -600,14 +601,39 @@ class FaceEnrollmentTest extends TestCase
 
         $this->measures = [['face_count' => 1, 'low_light' => false, 'yaw' => 0.0, 'ear' => 0.3, 'descriptor' => FaceLivenessTest::face(0.85)]];
         $this->actingAs($this->student)->postJson("/v1/sessions/{$session->id}/face-match", ['descriptor' => FaceLivenessTest::face(0.9), 'image_base64' => $this->picture()])
-            ->assertOk()->assertJson(['match' => false, 'flagged' => true]);
+            ->assertOk()->assertJson(['match' => false, 'flagged' => true])
+            // A confirmed change of student is a warning, shown on the lab page at once
+            ->assertJsonPath('anomaly_warnings.count', 1)
+            ->assertJsonPath('anomaly_warnings.latest.message', AnomalyWarnings::STUDENT_MESSAGES['face_mismatch']);
 
         $flag = Anomaly::sole();
         $this->assertSame('face_mismatch', $flag->type);
         $this->assertSame('high', $flag->severity);
+        $this->assertSame(1, $flag->warning_number);
         $this->assertSame(Anomaly::DB_SNAPSHOT, $flag->image_path);
         $this->assertSame(FaceScan::SERVER_VERIFIED, $flag->metadata['face_match']['server_check']);
         $this->assertEqualsWithDelta(0.85, $flag->metadata['face_match']['distance'], 1e-4);
+        $this->assertSame(1, $session->fresh()->anomaly_warning_count);
+    }
+
+    public function test_three_confirmed_changes_of_student_stop_a_lab_in_automatic_mode(): void
+    {
+        Notification::fake();
+        $this->laboratory->update(['anomaly_mode' => Laboratory::ANOMALY_MODE_AUTOMATIC]);
+        $session = $this->inLab();
+        $this->measures = [['face_count' => 1, 'low_light' => false, 'yaw' => 0.0, 'ear' => 0.3, 'descriptor' => FaceLivenessTest::face(0.85)]];
+
+        foreach ([1, 2, 3] as $number) {
+            if ($number > 1) {
+                $this->travel(AnomalyWarnings::COOLDOWN_SECONDS + 1)->seconds();
+            }
+            $this->actingAs($this->student)->postJson("/v1/sessions/{$session->id}/face-match", ['descriptor' => FaceLivenessTest::face(0.9), 'image_base64' => $this->picture()])
+                ->assertOk()->assertJsonPath('anomaly_warnings.count', $number);
+        }
+
+        $session->refresh();
+        $this->assertSame('completed', $session->status);
+        $this->assertSame(3, $session->anomaly_warning_count);
     }
 
     public function test_the_server_overrules_a_browser_that_saw_the_wrong_face(): void
@@ -626,9 +652,13 @@ class FaceEnrollmentTest extends TestCase
         $this->serverDown = true;
 
         $this->actingAs($this->student)->postJson("/v1/sessions/{$session->id}/face-match", ['descriptor' => FaceLivenessTest::face(0.9), 'image_base64' => $this->picture()])
-            ->assertOk()->assertJson(['flagged' => true]);
+            ->assertOk()->assertJson(['flagged' => true])
+            // The browser's word alone isn't enough to warn the student: the instructor judges it
+            ->assertJsonPath('anomaly_warnings.count', 0);
 
         $this->assertSame('medium', Anomaly::sole()->severity);
+        $this->assertNull(Anomaly::sole()->warning_number);
+        $this->assertSame(0, $session->fresh()->anomaly_warning_count);
     }
 
     public function test_the_in_lab_check_skips_students_without_a_face_and_refuses_junk(): void

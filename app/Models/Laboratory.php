@@ -47,7 +47,13 @@ class Laboratory extends Model
     /** After a student's third anomaly warning the attempt is stopped and submitted. */
     public const ANOMALY_MODE_AUTOMATIC = 'automatic';
 
-    public const ANOMALY_MODES = [self::ANOMALY_MODE_MANUAL, self::ANOMALY_MODE_AUTOMATIC];
+    /**
+     * After a student's third anomaly warning the attempt is paused: it takes no grading and its
+     * time limit stands still until the instructor resumes or stops it.
+     */
+    public const ANOMALY_MODE_PAUSE = 'pause';
+
+    public const ANOMALY_MODES = [self::ANOMALY_MODE_MANUAL, self::ANOMALY_MODE_AUTOMATIC, self::ANOMALY_MODE_PAUSE];
 
     protected $casts = [
         'max_attempts' => 'integer',
@@ -124,6 +130,11 @@ class Laboratory extends Model
     public function isAutomaticAnomalyMode(): bool
     {
         return $this->anomaly_mode === self::ANOMALY_MODE_AUTOMATIC;
+    }
+
+    public function isPauseAnomalyMode(): bool
+    {
+        return $this->anomaly_mode === self::ANOMALY_MODE_PAUSE;
     }
 
     /**

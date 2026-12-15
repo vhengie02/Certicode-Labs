@@ -127,6 +127,15 @@
                         <span x-text="anomalyWarnings ? anomalyWarnings.next_step : ''"></span>
                     </div>
 
+                    <!-- A paused attempt (AnomalyWarnings): no grading, and the time stands still until the instructor resumes or stops it -->
+                    <div x-show="anomalyWarnings && anomalyWarnings.paused" x-cloak role="alert"
+                         class="mt-4 rounded-lg border border-amber-400/40 bg-amber-400/10 px-4 py-4 text-amber-100">
+                        <p class="text-sm font-semibold">Your attempt is paused</p>
+                        <p class="mt-1 text-xs leading-relaxed text-amber-200">
+                            Check Progress and Submit are held, and your lab files are read-only in VS Code. Your time stands still, so you lose none of it. Keep this page open: it carries on by itself when your instructor resumes the attempt.
+                        </p>
+                    </div>
+
                     <div class="mt-4 grid grid-cols-1 md:grid-cols-3 gap-4 items-center">
                         <!-- Compact Live Camera Viewport -->
                         <div class="relative rounded-lg overflow-hidden border border-[#2e2e2e] bg-[#0d0d0d] aspect-video flex items-center justify-center">
@@ -1922,8 +1931,8 @@ function preLabCameraGate(labId, initialSessionId) {
 
         // Every few presence checks, match the face on camera with the enrolled one. Silent, like
         // the presence checks: a mismatch the server confirms flags the attempt for the
-        // instructor (LabSessionController::faceMatch). Only the fingerprint is sent, and the
-        // picture only when the server asks for it.
+        // instructor and gives the student an anomaly warning (LabSessionController::faceMatch).
+        // Only the fingerprint is sent, and the picture only when the server asks for it.
         async maybeMatchFace(video) {
             if (!this.faceScanRequired || !this.activeSessionId || this.faceMatchRunning) return;
             this.proctorChecks++;
@@ -1944,9 +1953,14 @@ function preLabCameraGate(labId, initialSessionId) {
                     });
                     return res.json();
                 };
-                const reply = await send({ descriptor: face.descriptor });
+                let reply = await send({ descriptor: face.descriptor });
                 if (reply.send_picture) {
-                    await send({ descriptor: face.descriptor, image_base64: face.image_base64 });
+                    reply = await send({ descriptor: face.descriptor, image_base64: face.image_base64 });
+                }
+                // A mismatch the server confirmed gives a warning, and may stop the attempt
+                if (reply && reply.anomaly_warnings) {
+                    this.anomalyWarnings = reply.anomaly_warnings;
+                    if (reply.anomaly_warnings.stopped) this.sendPing();
                 }
             } catch (e) {
                 console.warn('Face match check failed:', e);

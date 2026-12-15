@@ -50,6 +50,12 @@ const STARTER_OWNERS_KEY = 'certicode.starterFileOwners';
 const RESUME_SESSION_KEY = 'certicode.resumeSession';
 /** The anomaly warning last shown, so a window reload doesn't show it again. */
 const SHOWN_WARNING_KEY = 'certicode.shownAnomalyWarning';
+/**
+ * The files.readonlyInclude pattern this extension added while an attempt is paused, with its
+ * workspace and session. Kept across reloads, so a resume while VS Code was closed still
+ * unlocks the files.
+ */
+const PAUSE_LOCK_KEY = 'certicode.pauseLock';
 const RESUME_TOKEN_SECRET = 'certicode.resumeSessionToken';
 // A reload restarts the extension within seconds; the server waits 12 s before treating VS Code as closed.
 // This must end first, leaving time for the first ping: once the lab page leaves, the camera is off, and
@@ -854,6 +860,66 @@ class SidebarProvider {
         }
     }
     /**
+     * Hold the student's work while the attempt is paused after anomaly warnings: the lab's code
+     * files become read-only (files.readonlyInclude, VS Code 1.79+) until the instructor resumes
+     * or stops the attempt. The server refuses Check Progress and Submit meanwhile, so this only
+     * keeps the student from typing into work that can't be handed in; a student can still turn
+     * the setting off, and edits made anyway are flagged as before. The pattern covers code files
+     * only, never .vscode/settings.json, which holds the setting itself.
+     */
+    async applyPauseState(warnings) {
+        if (!this._sessionId || typeof warnings?.paused !== 'boolean') {
+            return;
+        }
+        const lock = this._globalState.get(PAUSE_LOCK_KEY);
+        if (warnings.paused) {
+            if (lock?.sessionId === this._sessionId) {
+                return;
+            }
+            const root = vscode.workspace.workspaceFolders?.[0]?.uri;
+            const folder = await this.labFolder();
+            let pattern = null;
+            if (root && folder) {
+                const prefix = (0, labFolder_1.relativePathInside)(root.fsPath, folder.fsPath);
+                pattern = prefix ? `${prefix}/${STUDENT_FILE_GLOB}` : STUDENT_FILE_GLOB;
+                await this.setReadonlyPattern(root, pattern, true);
+            }
+            await this._globalState.update(PAUSE_LOCK_KEY, { root: root?.fsPath ?? '', pattern, sessionId: this._sessionId });
+            const next = typeof warnings.next_step === 'string' ? ` ${warnings.next_step}` : '';
+            void vscode.window.showErrorMessage(`CertiCode: your attempt is paused.${next} Your lab files are read-only and Check Progress and Submit are held until then. Your time stands still.`);
+            return;
+        }
+        if (!lock) {
+            return;
+        }
+        if (lock.pattern && lock.root) {
+            await this.setReadonlyPattern(vscode.Uri.file(lock.root), lock.pattern, false);
+        }
+        await this._globalState.update(PAUSE_LOCK_KEY, undefined);
+        // A stopped attempt has its own message; only a resume is news here
+        if (lock.sessionId === this._sessionId && warnings.stopped !== true) {
+            void vscode.window.showInformationMessage('CertiCode: your instructor resumed your attempt. Your lab files can be edited again, and your time carries on.');
+        }
+    }
+    /** Add or remove one files.readonlyInclude pattern, keeping the others (read-only starter files). */
+    async setReadonlyPattern(root, pattern, on) {
+        try {
+            const config = vscode.workspace.getConfiguration('files', root);
+            const next = { ...(config.get('readonlyInclude') || {}) };
+            if (on) {
+                next[pattern] = true;
+            }
+            else {
+                delete next[pattern];
+            }
+            await config.update('readonlyInclude', Object.keys(next).length > 0 ? next : undefined, vscode.ConfigurationTarget.Workspace);
+        }
+        catch (e) {
+            // Older VS Code doesn't know the setting; the server still holds the work
+            console.warn('CertiCode: could not change files.readonlyInclude', e);
+        }
+    }
+    /**
      * Ask once per session to install the latest build when the server says this one is too old.
      */
     warnIfOutdated(data) {
@@ -918,6 +984,7 @@ class SidebarProvider {
                 this._lastSessionData = data;
                 this.warnIfOutdated(data);
                 this.showAnomalyWarning(data.anomaly_warnings);
+                void this.applyPauseState(data.anomaly_warnings);
                 // A window reload restarts the count at zero, so carry on from the server's
                 if (typeof data.keystroke_count === 'number') {
                     this._totalKeystrokes = Math.max(this._totalKeystrokes, data.keystroke_count);
@@ -2051,6 +2118,7 @@ class SidebarProvider {
                 try {
                     const data = JSON.parse(result.body);
                     this.showAnomalyWarning(data.anomaly_warnings);
+                    void this.applyPauseState(data.anomaly_warnings);
                     if (data.anomaly_warnings?.stopped === true) {
                         this.syncSessionState();
                     }
@@ -4238,8 +4306,10 @@ class SidebarProvider {
             }
             show(connectError, false);
             const attemptClosed = session.status !== 'in_progress';
+            // Paused after anomaly warnings: the server takes no grading until the instructor resumes it
+            const attemptPaused = !attemptClosed && !!(session.anomaly_warnings && session.anomaly_warnings.paused === true);
             canTeamSubmit = !session.team || session.team.can_submit === true;
-            setActionsLocked(gradingInFlight || attemptClosed || extensionOutdated);
+            setActionsLocked(gradingInFlight || attemptClosed || attemptPaused || extensionOutdated);
             renderAnomalyWarnings(session.anomaly_warnings);
 
             // Chat is for teammates, so solo labs have none
@@ -4327,7 +4397,7 @@ class SidebarProvider {
                 setActionsLocked(true);
             } else {
                 setLiveAlert(null);
-                setActionsLocked(gradingInFlight || attemptClosed || extensionOutdated);
+                setActionsLocked(gradingInFlight || attemptClosed || attemptPaused || extensionOutdated);
             }
 
             // Timer: syncs keep arriving while a submit is graded, and must not restart it
@@ -4357,6 +4427,17 @@ class SidebarProvider {
                 isCountDown = false;
                 updateTimerDisplay();
                 timerLabel.textContent = 'Not started';
+                timerBox.className = 'timer timer-done';
+            } else if (attemptPaused && !isLive) {
+                // An open lab's clock stands still while paused; a live lab's shared one runs on
+                if (timerInterval) {
+                    clearInterval(timerInterval);
+                    timerInterval = null;
+                }
+                timerVal = Math.max(0, Math.floor(Number(session.time_limit_minutes > 0 ? session.time_remaining_seconds : session.elapsed_seconds) || 0));
+                isCountDown = false;
+                updateTimerDisplay();
+                timerLabel.textContent = 'Paused';
                 timerBox.className = 'timer timer-done';
             } else {
                 if (isLive || session.time_limit_minutes > 0) {

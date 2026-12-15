@@ -1,5 +1,19 @@
 # Changelog
 
+## 2026-12-15
+
+- A change of student during a lab now gives the student an anomaly warning. Until now the in-lab face check flagged it for the instructor only, so it never counted toward the three warnings and never stopped an attempt.
+- Only a `face_mismatch` the face scan function confirmed counts. The student is told "The face on camera did not match the face enrolled on this account." The third warning runs the lab's anomaly mode like any other: automatic mode stops and submits the attempt, manual mode asks the instructor to decide.
+- A mismatch judged by the browser alone, with the function down, is still flagged for the instructor at medium severity but gives no warning. The match distances come from sample photos, not webcams, so the browser's word alone isn't enough to count against a student.
+- A mismatch while resuming a lab is unchanged: it blocks the camera check and gives no warning.
+- `POST /v1/sessions/{id}/face-match` now returns `anomaly_warnings` with a flag, so the lab page shows the warning at once instead of at the next ping. VS Code shows it at its next ping, with no extension update.
+- Attempts can now be paused after anomaly warnings. A lab gets a third anomaly mode, "Pause and wait for me" (`anomaly_mode = 'pause'`): the third warning pauses the attempt at once. In "Alert me" mode the instructor gets a Pause button in the monitoring drawer, beside Stop and Deduct, once the student has three warnings.
+- A paused attempt stays open (`status` stays `in_progress`) but takes no grading: Check Progress, Submit and the web Complete button are refused with `attempt_paused` (409) and a message. The student is notified, and the lab page shows a "Your attempt is paused" notice.
+- The time stands still. In an open lab the paused time is added back to the time limit (`lab_sessions.paused_seconds`), so the student loses none of it, a paused attempt never times out, and time spent leaves the pause out. A live lab's shared countdown runs on, as it does for everyone. A paused attempt isn't closed as abandoned after 30 minutes without a heartbeat either.
+- The instructor resumes the attempt or stops it. Resuming starts the warnings over at 0, so three more pause it again; the flags and any deduction stay. Points can still be deducted while it is paused. Pause, resume and stop are on the attempt's timeline (`anomaly_pause`, `anomaly_resume`), and the student is notified of each. The monitoring roster shows a "Paused" badge.
+- Run the `2026_12_15_000000_add_anomaly_pause` migration on Supabase before deploying: it adds `paused_at`, `paused_by` and `paused_seconds` to `lab_sessions`.
+- VS Code extension 1.11.9: while the attempt is paused, the lab's code files are read-only (`files.readonlyInclude`, VS Code 1.79 and later), the sidebar's Check Progress and Submit are locked, and the clock shows "Paused". A resume unlocks them again, even one that happened while VS Code was closed. A student can still switch the setting off from the editor (VS Code 1.91 and later); edits made anyway are flagged as before, and the server still refuses grading. `min_version` stays at 1.11.4, so nobody is made to update; an older build shows the server's refusal when Check Progress or Submit is used.
+
 ## 2026-12-11
 
 - Face scan: blinks at the pre-lab check went unseen or were refused. A screen recording of a failed check and the production logs of its three attempts showed two causes.

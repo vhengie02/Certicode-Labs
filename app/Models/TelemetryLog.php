@@ -29,6 +29,8 @@ class TelemetryLog extends Model
         'instructor_grade_override',
         'anomaly_deduction',
         'anomaly_stop',
+        'anomaly_pause',
+        'anomaly_resume',
         'session_completed',
         'check_progress',
         'code_execution',

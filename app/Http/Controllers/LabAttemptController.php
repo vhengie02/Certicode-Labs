@@ -554,6 +554,9 @@ class LabAttemptController extends Controller
         }
 
         // Only an open attempt can be completed: a timed-out or already finished one keeps its result
+        if ($session->isPaused()) {
+            return back()->with('error', 'This lab attempt is paused after anomaly warnings. Your instructor will resume or stop it.');
+        }
         if (! $session->acceptsWork()) {
             return back()->with('error', 'This lab attempt has already ended, so it can no longer be completed.');
         }

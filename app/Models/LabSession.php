@@ -55,6 +55,9 @@ class LabSession extends Model
         'anomaly_deduction_reason',
         'anomaly_deducted_at',
         'anomaly_deducted_by',
+        'paused_at',
+        'paused_by',
+        'paused_seconds',
     ];
 
     protected $casts = [
@@ -81,6 +84,8 @@ class LabSession extends Model
         'anomaly_stopped_at' => 'datetime',
         'anomaly_deduction' => 'float',
         'anomaly_deducted_at' => 'datetime',
+        'paused_at' => 'datetime',
+        'paused_seconds' => 'integer',
     ];
 
     protected $hidden = [
@@ -634,8 +639,9 @@ class LabSession extends Model
     }
 
     /**
-     * Seconds spent on the attempt, from start to finish (or now, while it is open), capped at
-     * the time limit or a live lab's countdown, the same way the leaderboard counts it.
+     * Seconds spent on the attempt, from start to finish (or now, while it is open), less the
+     * time it was paused, capped at the time limit or a live lab's countdown, the same way the
+     * leaderboard counts it.
      */
     public function timeSpentSeconds(): int
     {
@@ -644,10 +650,44 @@ class LabSession extends Model
         $timeLimitSeconds = $lab ? ($isLive ? $lab->getLiveTotalDurationSeconds() : ($lab->time_limit ?? 0) * 60) : 0;
 
         $elapsed = $this->started_at
-            ? (int) $this->started_at->diffInSeconds($this->ended_at ?: now(), true)
+            ? max(0, (int) $this->started_at->diffInSeconds($this->ended_at ?: now(), true) - $this->pausedSeconds())
             : 0;
 
         return $timeLimitSeconds > 0 ? min($elapsed, $timeLimitSeconds) : $elapsed;
+    }
+
+    /** Whether the attempt is open and paused after anomaly warnings (pauseForAnomalies). */
+    public function isPaused(): bool
+    {
+        return $this->status === 'in_progress' && $this->paused_at !== null;
+    }
+
+    /**
+     * Seconds the attempt has been paused: the pauses already ended, and the one going on up to
+     * now (or to when the attempt ended, if it ended while paused).
+     */
+    public function pausedSeconds(): int
+    {
+        $current = $this->paused_at
+            ? (int) $this->paused_at->diffInSeconds($this->ended_at ?: now(), true)
+            : 0;
+
+        return (int) ($this->paused_seconds ?? 0) + $current;
+    }
+
+    /**
+     * Seconds on the attempt's clock (clockStartedAt) up to its end or now, less the time it
+     * was paused. What an open lab's time limit is measured against.
+     */
+    public function clockElapsedSeconds(): int
+    {
+        $clockStart = $this->clockStartedAt() ?: $this->created_at;
+        $end = $this->ended_at ?? now();
+        if (! $clockStart || $end->lt($clockStart)) {
+            return 0;
+        }
+
+        return max(0, (int) $clockStart->diffInSeconds($end, true) - $this->pausedSeconds());
     }
 
     /**
@@ -719,12 +759,12 @@ class LabSession extends Model
     }
 
     /**
-     * Whether this attempt can still be graded: it is in progress, and its time limit (or,
-     * in a live lab, the shared countdown) hasn't run out beyond the grace period.
+     * Whether this attempt can still be graded: it is in progress, not paused, and its time
+     * limit (or, in a live lab, the shared countdown) hasn't run out beyond the grace period.
      */
     public function acceptsWork(): bool
     {
-        if ($this->status !== 'in_progress') {
+        if ($this->status !== 'in_progress' || $this->paused_at !== null) {
             return false;
         }
 
@@ -765,15 +805,19 @@ class LabSession extends Model
 
     /**
      * Whether the attempt's time limit ran out more than LATE_GRACE_SECONDS ago. That is when
-     * acceptsWork stops taking work, and so when the attempt may be ended as timed out.
+     * acceptsWork stops taking work, and so when the attempt may be ended as timed out. The
+     * clock stands still while the attempt is paused, so a paused attempt never times out and
+     * the time it was paused is added back.
      */
     public function isPastTimeLimit(): bool
     {
         $limit = $this->timeLimitSeconds();
         $clockStart = $this->clockStartedAt() ?: $this->created_at;
+        if ($limit === null || ! $clockStart || $this->isPaused()) {
+            return false;
+        }
 
-        return $limit !== null && $clockStart
-            && $clockStart->diffInSeconds(now(), true) >= $limit + self::LATE_GRACE_SECONDS;
+        return $clockStart->diffInSeconds(now(), true) - $this->pausedSeconds() >= $limit + self::LATE_GRACE_SECONDS;
     }
 
     /**
@@ -841,6 +885,9 @@ class LabSession extends Model
                     'performance_score' => $current->performance_score > 0 ? $current->performance_score : $current->taskShareScore(),
                     'anomaly_stopped_at' => now(),
                     'anomaly_stopped_by' => $stoppedBy,
+                    // A paused attempt ends its pause here, so time spent leaves it out
+                    'paused_seconds' => $current->pausedSeconds(),
+                    'paused_at' => null,
                 ]);
                 $this->setRawAttributes($current->getAttributes(), true);
 
@@ -867,16 +914,69 @@ class LabSession extends Model
     }
 
     /**
+     * Pause the attempt after anomaly warnings: it takes no grading (acceptsWork) and its time
+     * limit stands still until the instructor resumes or stops it. $pausedBy is the instructor,
+     * or null when the lab's pause mode paused it. Returns whether it was paused: an attempt
+     * that has ended or is paused already isn't.
+     */
+    public function pauseForAnomalies(?int $pausedBy = null): bool
+    {
+        return DB::transaction(function () use ($pausedBy) {
+            $current = static::whereKey($this->id)->lockForUpdate()->first();
+            if (! $current || $current->status !== 'in_progress' || $current->paused_at !== null) {
+                return false;
+            }
+
+            $changes = ['paused_at' => now(), 'paused_by' => $pausedBy];
+            static::whereKey($this->id)->update($changes);
+            $this->forceFill($changes)->syncOriginalAttributes(array_keys($changes));
+
+            return true;
+        });
+    }
+
+    /**
+     * Resume a paused attempt. The pause is added to paused_seconds, so the time limit carries
+     * on from where it stood, and the anomaly warnings start over: three more pause it again.
+     * The flags and any deduction stay. Returns whether it was resumed.
+     */
+    public function resumeFromPause(): bool
+    {
+        return DB::transaction(function () {
+            $current = static::whereKey($this->id)->lockForUpdate()->first();
+            if (! $current || ! $current->isPaused()) {
+                return false;
+            }
+
+            $changes = [
+                'paused_seconds' => $current->pausedSeconds(),
+                'paused_at' => null,
+                'paused_by' => null,
+                'anomaly_warning_count' => 0,
+                'anomaly_limit_reached_at' => null,
+            ];
+            static::whereKey($this->id)->update($changes);
+            $this->forceFill($changes)->syncOriginalAttributes(array_keys($changes));
+
+            return true;
+        });
+    }
+
+    /**
      * Reopen the attempt so the student can work on it and submit again. In an open lab its
      * time limit then counts from the reopen: counted from the first start it has usually run
      * out, and the attempt would time out again at once. Time spent and the leaderboard count
      * from the reopen too; created_at keeps the first start. A team attempt reopened after the
      * team's time ran out goes on alone on that new clock (clockStartedAt). A live lab's
      * attempt keeps its start, since the shared countdown times it. The old heartbeat is
-     * cleared, or the inactivity sweep would take the reopened attempt for a dead one.
+     * cleared, or the inactivity sweep would take the reopened attempt for a dead one. A
+     * reopened attempt isn't paused; the time it was paused is forgotten with the old clock,
+     * and kept in a live lab, whose start stays.
      */
     public function reopen(): void
     {
+        $isLive = (bool) $this->laboratory?->isLiveLab();
+
         $this->update([
             'status' => 'in_progress',
             'ended_at' => null,
@@ -887,7 +987,10 @@ class LabSession extends Model
             'anomaly_limit_reached_at' => null,
             'anomaly_stopped_at' => null,
             'anomaly_stopped_by' => null,
-            ...($this->laboratory?->isLiveLab() ? [] : ['started_at' => now()]),
+            'paused_seconds' => $isLive ? $this->pausedSeconds() : 0,
+            'paused_at' => null,
+            'paused_by' => null,
+            ...($isLive ? [] : ['started_at' => now()]),
         ]);
     }
 
@@ -998,9 +1101,10 @@ class LabSession extends Model
             // 1. Exceeded an open lab's time limit (a team's shared clock), beyond the grace period
             $exceededTimeLimit = $session->isPastTimeLimit();
 
-            // 2. Dead/abandoned session: no ping or telemetry in over 30 minutes
+            // 2. Dead/abandoned session: no ping or telemetry in over 30 minutes. A paused attempt
+            // waits for its instructor, so a student who closed the page meanwhile isn't gone.
             $lastActivity = $session->last_ping_at ?: $session->updated_at ?: $startedAt;
-            $abandoned = $lastActivity && $lastActivity->diffInMinutes(now(), true) >= 30;
+            $abandoned = ! $session->isPaused() && $lastActivity && $lastActivity->diffInMinutes(now(), true) >= 30;
 
             if (($exceededTimeLimit || $abandoned) && $session->abandonUnlessGrading()) {
                 $expiredCount++;
