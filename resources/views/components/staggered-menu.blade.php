@@ -37,7 +37,7 @@
                     </li>
                 @endforeach
 
-                <li class="sm-panel-itemWrap sm-panel-itemWrap--account">
+                <li class="sm-panel-itemWrap">
                     <a href="{{ route('settings.show') }}" class="sm-panel-item" @if (request()->routeIs('settings.*')) aria-current="page" @endif>
                         <span class="sm-panel-itemLabel">Settings</span>
                     </a>
