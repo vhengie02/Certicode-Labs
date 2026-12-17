@@ -13,6 +13,7 @@ use App\Http\Controllers\Auth\RegisterController;
 use App\Http\Controllers\CameraCheckPictureController;
 use App\Http\Controllers\CertificateController;
 use App\Http\Controllers\ClassController;
+use App\Http\Controllers\ClassReportController;
 use App\Http\Controllers\CronController;
 use App\Http\Controllers\DashboardController;
 use App\Http\Controllers\FaceEnrollmentController;
@@ -178,6 +179,8 @@ Route::middleware(['auth', 'legal.accepted', 'face.enrolled'])->group(function (
     Route::get('/classes/{class_id}/telemetry', [ClassController::class, 'telemetry'])->name('classes.telemetry');
     Route::get('/classes/{class_id}/gradebook', [GradebookController::class, 'show'])->name('classes.gradebook');
     Route::get('/classes/{class_id}/gradebook/export', [GradebookController::class, 'export'])->name('classes.gradebook.export')->middleware('throttle:10,1');
+    Route::get('/classes/{class_id}/report', [ClassReportController::class, 'show'])->name('classes.report');
+    Route::get('/classes/{class_id}/report/download', [ClassReportController::class, 'download'])->name('classes.report.download')->middleware('throttle:10,1');
     Route::get('/sessions/{id}/telemetry-timeline', [ClassController::class, 'telemetryTimeline'])->name('sessions.telemetry-timeline');
     Route::get('/integrity-flags', [ClassController::class, 'integrityFlags'])->name('anomalies.index');
     Route::post('/anomalies/{id}/resolve', [ClassController::class, 'resolveAnomaly'])->name('anomalies.resolve');

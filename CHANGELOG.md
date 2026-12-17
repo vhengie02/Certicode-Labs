@@ -1,5 +1,15 @@
 # Changelog
 
+## 2026-12-18
+
+- Instructors can download a class report as a PDF. "Reports" on the class page (and "PDF report" in the gradebook) opens `/classes/{id}/report`, where they pick what to include and, if they want, a date range.
+- Three sections, all included by default. "Student performance" has averages, submissions and passes for each lab and each student. "Laboratory grades" has every student's grade on every lab, with regrades and their reasons. "Proctoring activity" counts the integrity flags by type, lab and student, with attempts stopped and points deducted.
+- Grades come from the same code as the gradebook page and its Excel export, so the three always agree.
+- A date range covers the attempts started and the flags raised on those days, in the instructor's time zone. It leaves out the average over all labs and the certificate, which span the whole class.
+- Resolved flags are deleted after 90 days (`ANOMALY_RETENTION_DAYS`), so a report can't count older ones. The PDF says so.
+- Only the class's instructor and admins can open or download a report. Each download is logged with the user, the class, the sections and the dates.
+- New dependency: `dompdf/dompdf` 3.1, which builds the PDF in PHP. No migration.
+
 ## 2026-12-15
 
 - A change of student during a lab now gives the student an anomaly warning. Until now the in-lab face check flagged it for the instructor only, so it never counted toward the three warnings and never stopped an attempt.
@@ -40,6 +50,9 @@
 - "Java Streams & Lambdas" (JAVA220) has four labs. Alex submitted and passed all of them, and he holds the certificate. It is issued through `Certificate::issueFor`, the same rules the app uses.
 - Run it with `php artisan db:seed --class=AlexMercerCertificateCasesSeeder`. A full `php artisan db:seed` runs it too. On SQLite and in tests a missing instructor or Alex account is created with the password "password". On any other database it creates no accounts and changes no password: both accounts must exist, or it stops before writing. It sends no notifications or email. If either class does not end the way it should, the run stops and nothing is written.
 - Tests compile every lab's answer with `javac` and compare its output with the expected output, and check that every starter fails its checklist and every answer passes it.
+- A demo of the instructor's anomaly stop, seeded by `AnomalyStopDemoSeeder`. In the active class "Java Proctoring Demo" (JAVA290), Alex Mercer has an attempt in progress at "Bank Account: Deposits and Withdrawals". The attempt has three anomaly warnings: a paste, code added without typing, and a file changed outside VS Code. The lab is in manual mode. `instructor@example.com` gets the "Decision needed" notification and sees "Decide" in monitoring, where they can stop the attempt or deduct points.
+- The flags go through the real warning code, so the warnings, the limit and the notification are what a student's flags would produce. The notification goes to the bell only, not by email. Each flag carries `seeded_demo: true` in its metadata.
+- Run it with `php artisan db:seed --class=AnomalyStopDemoSeeder`. A full `php artisan db:seed` does not run it. Stop the attempt within 30 minutes: after 30 minutes with no ping, the next monitoring page load closes it as abandoned. A rerun closes Alex's open attempt as abandoned and starts a new one at three warnings. Earlier attempts, flags and notifications are kept. Accounts are handled as by `AlexMercerCertificateCasesSeeder`: created only on SQLite and in tests, required everywhere else.
 
 ## 2026-12-05
 

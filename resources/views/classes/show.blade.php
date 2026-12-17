@@ -37,6 +37,10 @@
                     <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path stroke-linecap="round" d="M3 10h18M9 4v16"/></svg>
                     Gradebook
                 </a>
+                <a href="{{ route('classes.report', $class->id) }}" class="ui-btn ui-btn-secondary">
+                    <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8zM14 3v5h5M9 13h6M9 17h4"/></svg>
+                    Reports
+                </a>
                 <a href="{{ route('classes.edit', $class->id) }}" class="ui-btn ui-btn-secondary">Settings</a>
             @endif
         </x-page-header>
