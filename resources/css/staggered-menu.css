@@ -130,10 +130,6 @@
         line-height: 1;
     }
 
-    .sm-panel-itemWrap--account {
-        margin-top: 1rem;
-    }
-
     .sm-panel-item {
         position: relative;
         display: inline-block;
