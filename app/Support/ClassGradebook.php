@@ -6,6 +6,7 @@ use App\Models\Laboratory;
 use App\Models\LabSession;
 use App\Models\SchoolClass;
 use App\Models\User;
+use DateTimeInterface;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use OpenSpout\Common\Entity\Cell;
@@ -33,6 +34,8 @@ use OpenSpout\Writer\XLSX\Writer;
  *   the class's share of labs passed, and a completed attempt on every lab. The labs a student
  *   hasn't submitted are named, as SchoolClass::labsMissingFor names them.
  *
+ * ClassReport also builds a PDF from it, optionally for the attempts started in one period.
+ *
  * Loads in a fixed number of queries whatever the class size: the module tree, the students,
  * and their attempts (with teams and regraders), never one per student or lab.
  */
@@ -57,7 +60,7 @@ class ClassGradebook
 
     /**
      * @param  Collection<int, Laboratory>  $labs  in syllabus order, each with its module
-     * @param  list<array{student: User, cells: array<int, array<string, mixed>>, average: ?float, passed: int, percent: int|float, missing: list<string>, meets: bool}>  $rows
+     * @param  list<array{student: User, cells: array<int, array<string, mixed>>, average: ?float, passed: int, passed_lab_ids: array<int, int>, percent: int|float, missing: list<string>, meets: bool}>  $rows
      */
     private function __construct(
         public readonly SchoolClass $class,
@@ -67,7 +70,11 @@ class ClassGradebook
         public readonly int $threshold,
     ) {}
 
-    public static function for(SchoolClass $class): self
+    /**
+     * The gradebook, from every attempt or only those started from $from up to, not including,
+     * $until. With a period, 'average', 'missing' and 'meets' still span every lab of the class.
+     */
+    public static function for(SchoolClass $class, ?DateTimeInterface $from = null, ?DateTimeInterface $until = null): self
     {
         $class->loadModuleTree();
         $labs = $class->labsInSyllabusOrder();
@@ -86,6 +93,8 @@ class ClassGradebook
                     ->where('class_id', $class->id)
                     ->where('status', 'enrolled')
                     ->select('student_id'))
+                ->when($from, fn ($q) => $q->where('created_at', '>=', $from))
+                ->when($until, fn ($q) => $q->where('created_at', '<', $until))
                 // Only what the grade needs: never the submitted code or telemetry figures
                 ->select(['id', 'lab_id', 'user_id', 'group_id', 'status', 'performance_score', 'ai_grade_summary',
                     'instructor_grade_override', 'anomaly_deduction', 'instructor_override_reason', 'instructor_overridden_at', 'overridden_by'])
@@ -128,6 +137,7 @@ class ClassGradebook
                 // Over every lab in the class, a lab without a grade counting as 0
                 'average' => $labs->isEmpty() ? null : round($total / $labs->count(), 2),
                 'passed' => $progress['completed'],
+                'passed_lab_ids' => $passedLabIds,
                 'percent' => $progress['percent'],
                 'missing' => $missing,
                 'meets' => $class->meetsCertificateRules($progress['total'], $progress['percent'], $missing),
