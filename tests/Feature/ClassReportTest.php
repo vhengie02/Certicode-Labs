@@ -60,7 +60,8 @@ class ClassReportTest extends TestCase
 
     private function attempt(User $student, Laboratory $lab, float $score, string $startedAt = '2026-12-10 08:00:00', array $attributes = []): LabSession
     {
-        $attempt = LabSession::create($attributes + [
+        // created_at stays at the test's "now", so a filter on it instead of started_at shows up
+        return LabSession::create($attributes + [
             'lab_id' => $lab->id,
             'user_id' => $student->id,
             'status' => 'completed',
@@ -68,9 +69,6 @@ class ClassReportTest extends TestCase
             'started_at' => $startedAt,
             'ended_at' => Carbon::parse($startedAt)->addMinutes(20),
         ]);
-        LabSession::whereKey($attempt->id)->update(['created_at' => $startedAt]);
-
-        return $attempt;
     }
 
     private function flag(LabSession $attempt, string $type, string $severity, string $at = '2026-12-10 08:05:00', bool $resolved = false): void
@@ -188,8 +186,8 @@ class ClassReportTest extends TestCase
 
     public function test_a_date_range_counts_only_attempts_started_and_flags_raised_in_it(): void
     {
-        $early = $this->attempt($this->alice, $this->loops, 90, '2026-11-20 08:00:00');
-        $late = $this->attempt($this->alice, $this->loops, 70, '2026-12-10 23:30:00');
+        $early = $this->attempt($this->alice, $this->loops, 90, '2026-11-20 08:00:00', ['anomaly_deduction' => 20, 'anomaly_stopped_at' => '2026-11-20 08:10:00']);
+        $late = $this->attempt($this->alice, $this->loops, 75, '2026-12-10 23:30:00', ['anomaly_deduction' => 5]);
         $this->flag($early, 'paste_anomaly', 'high', '2026-11-20 08:05:00');
         $this->flag($late, 'no_face', 'medium', '2026-12-10 23:35:00');
 
@@ -198,8 +196,17 @@ class ClassReportTest extends TestCase
 
         $this->assertEquals(70, $report->labStats[0]['average']);
         $this->assertSame(['no_face'], array_column($report->proctoring['types'], 'type'));
+        $this->assertSame([0, 5.0], [$report->proctoring['stopped'], $report->proctoring['deducted']]);
         $this->assertSame(0, $this->report('2026-12-11', null)->summary['submitted']);
         $this->assertSame(2, $this->report()->proctoring['total']);
+    }
+
+    public function test_an_attempt_without_a_start_time_counts_on_the_day_it_was_added(): void
+    {
+        $this->attempt($this->alice, $this->loops, 90, attributes: ['started_at' => null]);
+
+        $this->assertSame(1, $this->report('2026-12-18', '2026-12-18')->summary['submitted']);
+        $this->assertSame(0, $this->report('2026-12-01', '2026-12-17')->summary['submitted']);
     }
 
     public function test_dates_are_days_in_the_viewers_time_zone(): void
