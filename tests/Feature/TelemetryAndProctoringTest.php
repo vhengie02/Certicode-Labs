@@ -925,6 +925,9 @@ class TelemetryAndProctoringTest extends TestCase
      */
     public function test_idle_timeout_telemetry_in_live_lab_includes_shared_countdown_context()
     {
+        // The minutes left are rounded down, so a second passing mid-test would make 30 into 29.
+        $this->freezeSecond();
+
         $this->laboratory->update([
             'availability_mode' => 'live',
             'live_status' => 'active',
