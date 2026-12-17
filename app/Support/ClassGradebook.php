@@ -93,8 +93,7 @@ class ClassGradebook
                     ->where('class_id', $class->id)
                     ->where('status', 'enrolled')
                     ->select('student_id'))
-                ->when($from, fn ($q) => $q->where('created_at', '>=', $from))
-                ->when($until, fn ($q) => $q->where('created_at', '<', $until))
+                ->startedWithin($from, $until)
                 // Only what the grade needs: never the submitted code or telemetry figures
                 ->select(['id', 'lab_id', 'user_id', 'group_id', 'status', 'performance_score', 'ai_grade_summary',
                     'instructor_grade_override', 'anomaly_deduction', 'instructor_override_reason', 'instructor_overridden_at', 'overridden_by'])

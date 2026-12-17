@@ -6,6 +6,7 @@
 - Three sections, all included by default. "Student performance" has averages, submissions and passes for each lab and each student. "Laboratory grades" has every student's grade on every lab, with regrades and their reasons. "Proctoring activity" counts the integrity flags by type, lab and student, with attempts stopped and points deducted.
 - Grades come from the same code as the gradebook page and its Excel export, so the three always agree.
 - A date range covers the attempts started and the flags raised on those days, in the instructor's time zone. It leaves out the average over all labs and the certificate, which span the whole class.
+- Fixed the same day: a date range picked attempts by when their record was added (`created_at`), not when they started. Attempts added later than they started, such as seeded demo data, or reopened on another day showed up in the wrong period. Reports without dates were not affected.
 - Resolved flags are deleted after 90 days (`ANOMALY_RETENTION_DAYS`), so a report can't count older ones. The PDF says so.
 - Only the class's instructor and admins can open or download a report. Each download is logged with the user, the class, the sections and the dates.
 - New dependency: `dompdf/dompdf` 3.1, which builds the PDF in PHP. No migration.

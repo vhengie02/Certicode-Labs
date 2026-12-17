@@ -6,6 +6,7 @@ use App\Events\AnomalyDetected;
 use App\Notifications\ClassActivityNotification;
 use App\Services\TypingEffortCheck;
 use Carbon\CarbonInterface;
+use DateTimeInterface;
 use Illuminate\Contracts\Cache\Lock;
 use Illuminate\Contracts\Encryption\DecryptException;
 use Illuminate\Database\Eloquent\Collection;
@@ -702,6 +703,18 @@ class LabSession extends Model
             ->distinct()
             ->pluck('lab_id', 'lab_id')
             ->toArray();
+    }
+
+    /**
+     * Attempts started from $from up to, not including, $until; null leaves that side open.
+     * The start is started_at, which a reopen can move, not the day the row was added. An
+     * attempt with no start recorded counts by that day instead.
+     */
+    public function scopeStartedWithin($query, ?DateTimeInterface $from, ?DateTimeInterface $until)
+    {
+        return $query
+            ->when($from, fn ($q) => $q->whereRaw('coalesce(started_at, created_at) >= ?', [$from]))
+            ->when($until, fn ($q) => $q->whereRaw('coalesce(started_at, created_at) < ?', [$until]));
     }
 
     /**
