@@ -660,8 +660,9 @@
         }
         .info-tip-btn svg { width: 0.95rem; height: 0.95rem; }
         .info-tip-btn:hover, .info-tip:focus-within .info-tip-btn { color: #3ecf8e; }
+        /* display: none while closed, because an invisible bubble would still widen the page */
         .info-tip-bubble {
-            position: absolute; top: calc(100% + 8px); z-index: 60;
+            display: none; position: absolute; top: calc(100% + 8px); z-index: 60;
             width: max-content; max-width: min(18rem, 80vw);
             padding: 0.6rem 0.75rem; border-radius: 0.6rem;
             background: #232323; border: 1px solid #383838; color: #e5e5e5;
@@ -669,8 +670,9 @@
             font-family: 'Geist', ui-sans-serif, system-ui, sans-serif;
             font-size: 0.78rem; font-weight: 400; line-height: 1.45;
             letter-spacing: normal; text-transform: none; text-align: left; white-space: normal;
-            opacity: 0; visibility: hidden; transform: scale(var(--motion-popover-scale));
-            transition: opacity 112ms var(--ease-out), transform 112ms var(--ease-out), visibility 0s linear 112ms;
+            opacity: 0; transform: scale(var(--motion-popover-scale));
+            transition: opacity 112ms var(--ease-out), transform 112ms var(--ease-out), display 112ms;
+            transition-behavior: allow-discrete;
             pointer-events: none;
         }
         /* Each bubble scales from the (i) button above it */
@@ -678,8 +680,13 @@
         .info-tip-left .info-tip-bubble { left: -0.5rem; transform-origin: 1rem top; }
         .info-tip-right .info-tip-bubble { right: -0.5rem; transform-origin: calc(100% - 1rem) top; }
         .info-tip:hover .info-tip-bubble, .info-tip:focus-within .info-tip-bubble {
-            opacity: 1; visibility: visible; transform: none;
-            transition: opacity 140ms var(--ease-out), transform 140ms var(--ease-out), visibility 0s;
+            display: block; opacity: 1; transform: none;
+            transition-duration: 140ms;
+        }
+        @starting-style {
+            .info-tip:hover .info-tip-bubble, .info-tip:focus-within .info-tip-bubble {
+                opacity: 0; transform: scale(var(--motion-popover-scale));
+            }
         }
         @media (prefers-reduced-motion: reduce) { .info-tip-bubble { transition: none; transform: none; } }
         html:not(.dark) .info-tip-btn { color: #9ca3af; }
@@ -1555,11 +1562,16 @@
             // Right-anchored bubbles move with margin-right; the rest with margin-left
             const anchoredRight = tip.classList.contains('info-tip-right');
             bubble.style.marginLeft = bubble.style.marginRight = '0px';
-            const rect = bubble.getBoundingClientRect();
+            // offsetLeft and offsetWidth leave out transforms: the bubble is still scaled down as it
+            // opens, so its on-screen box is too small. They also leave out the centering translate.
+            const width = bubble.offsetWidth;
+            const centered = tip.classList.contains('info-tip-center');
+            const left = tip.getBoundingClientRect().left + bubble.offsetLeft - (centered ? width / 2 : 0);
             const gutter = 8;
-            let shift = 0;
-            if (rect.right > window.innerWidth - gutter) shift = window.innerWidth - gutter - rect.right;
-            if (rect.left + shift < gutter) shift = gutter - rect.left;
+            // The page's own width, which leaves out its scrollbar
+            const edge = (tip.closest('#main-content')?.clientWidth ?? window.innerWidth) - gutter;
+            let shift = Math.min(0, edge - (left + width));
+            if (left + shift < gutter) shift = gutter - left;
             if (anchoredRight) {
                 bubble.style.marginRight = (-shift) + 'px';
             } else {

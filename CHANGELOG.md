@@ -12,6 +12,7 @@
 - New dependency: `dompdf/dompdf` 3.1, which builds the PDF in PHP. No migration.
 - Instructors get Monitoring, Gradebook and Reports in the side menu. They open `/monitoring`, `/gradebook` and `/reports`, which ask which class, or go straight to it when the instructor has only one. Admins keep their own Reports page in the menu and don't get these three.
 - The class's monitoring, gradebook and reports pages have a Class dropdown that opens the same page for another class. It lists the instructor's own classes (every class for an admin), running classes before ended ones, and has a search box with more than six.
+- Fixed: on a phone, the Monitoring page, a student's attempt summary and Admin > Users scrolled sideways. The hidden "Actions" heading of the wide tables stuck out of the page, and so did the closed (i) tooltips. An open tooltip near the edge of the screen now stays fully on it.
 
 ## 2026-12-15
 

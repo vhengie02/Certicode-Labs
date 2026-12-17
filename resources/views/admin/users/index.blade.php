@@ -32,7 +32,7 @@
     </form>
 
     <section class="ui-card overflow-hidden" aria-label="Users">
-        <div class="overflow-x-auto">
+        <div class="relative overflow-x-auto">
             <table class="min-w-full text-sm">
                 <thead>
                     <tr class="border-b border-[#232323] text-left font-mono text-[11px] uppercase tracking-[0.12em] text-[#888888]">
