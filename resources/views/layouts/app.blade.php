@@ -712,9 +712,17 @@
         $pendingInstructorRequests = $isAdmin
             ? \App\Models\User::where('role', 'student')->whereNotNull('instructor_requested_at')->count()
             : 0;
+        // Pages of one class with their own menu entry, which only instructors get
+        $classTools = $authUser->role === 'instructor' ? [
+            ['label' => 'Monitoring', 'url' => route('monitoring.index'), 'active' => request()->routeIs('monitoring.index', 'classes.telemetry')],
+            ['label' => 'Gradebook', 'url' => route('gradebook.index'), 'active' => request()->routeIs('gradebook.index', 'classes.gradebook')],
+            ['label' => 'Reports', 'url' => route('reports.index'), 'active' => request()->routeIs('reports.index', 'classes.report')],
+        ] : [];
+        $onClassTool = in_array(true, array_column($classTools, 'active'), true);
         $primaryNav = array_filter([
             ['label' => 'Dashboard', 'url' => route('dashboard'), 'active' => request()->routeIs('dashboard')],
-            ['label' => 'Classes', 'url' => route('classes.index'), 'active' => request()->routeIs('classes.*', 'laboratories.*', 'sessions.*', 'modules.*', 'instructor.*', 'certificates.*', 'anomalies.*')],
+            ['label' => 'Classes', 'url' => route('classes.index'), 'active' => ! $onClassTool && request()->routeIs('classes.*', 'laboratories.*', 'sessions.*', 'modules.*', 'instructor.*', 'certificates.*', 'anomalies.*')],
+            ...$classTools,
             $isAdmin ? ['label' => 'Users', 'url' => route('admin.users.index'), 'active' => request()->routeIs('admin.users.*', 'admin.instructor-requests.*', 'students.*', 'profiles.*'), 'badge' => $pendingInstructorRequests] : null,
             $isAdmin ? ['label' => 'Competencies', 'url' => route('admin.competencies.index'), 'active' => request()->routeIs('admin.competencies.*')] : null,
             $isAdmin ? ['label' => 'Reports', 'url' => route('admin.reports.index'), 'active' => request()->routeIs('admin.reports.*')] : null,

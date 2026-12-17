@@ -100,6 +100,7 @@ Instructors configure lab accessibility independently of participation mode (Sol
 * Roster view sortable alphabetically by student last name or team group name.
 * Live metric stream displaying real-time WPM, completed task counters, and team contribution percentages.
 * Comprehensive chronological anomaly timeline with captured camera snapshot previews.
+* Monitoring, Gradebook and Reports are in the instructor's side menu, and each page has a Class dropdown to switch between classes.
 
 ### 9. Session Closure, Course Competency & E-Certification
 * **Lab Closure**: Closes open attempts with their last graded score, updates competency scores, and purges chat. Closing doesn't call the AI grader.

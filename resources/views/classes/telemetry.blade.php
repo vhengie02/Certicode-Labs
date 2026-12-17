@@ -14,7 +14,7 @@
         <p class="mt-1 text-[15px] text-[#a3a3a3]">Integrity flags and student sessions across the class, or live detail for one lab.</p>
     </header>
 
-    {{-- Lab switcher: "All labs", then pick a module, then a lab inside it --}}
+    {{-- Class, then "All labs" or a module and a lab inside it --}}
     @php
         $isLiveLab = fn ($lab) => $lab->availability_mode === 'live' && $lab->live_status === 'active';
         $pickerModules = $labs->groupBy(fn ($lab) => $lab->module->id)->map(fn ($moduleLabs) => [
@@ -30,7 +30,10 @@
         $menuClass = 'absolute left-0 z-40 mt-2 origin-top-left w-[28rem] max-w-[calc(100vw-2rem)] rounded-xl border border-[#2e2e2e] bg-[#171717] shadow-[0_24px_60px_-20px_rgba(0,0,0,0.8)] overflow-hidden';
         $pickerClass = 'w-full sm:w-auto sm:max-w-[22rem] inline-flex items-center gap-2 h-9 px-3 rounded-lg border text-sm font-medium transition-colors';
     @endphp
-    <nav class="relative z-30 flex flex-wrap items-center gap-2 border-b border-[#2e2e2e] pb-3" aria-label="Choose what to monitor"
+    <div class="relative z-30 flex flex-wrap items-center gap-2 border-b border-[#2e2e2e] pb-3">
+    <x-class-picker page="classes.telemetry" :current="$class" />
+    <svg class="hidden sm:block w-4 h-4 shrink-0 text-[#555555]" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M9 5l7 7-7 7"/></svg>
+    <nav class="min-w-0 w-full sm:w-auto flex flex-wrap items-center gap-2" aria-label="Choose what to monitor"
          x-data="{
              menu: null,
              q: '',
@@ -134,6 +137,7 @@
             </div>
         @endif
     </nav>
+    </div>
 
     @if ($selectedLab)
         @include('instructor.monitoring._lab-panel')
