@@ -5,6 +5,7 @@ namespace App\Models;
 // use Illuminate\Contracts\Auth\MustVerifyEmail;
 use App\Notifications\ClassActivityNotification;
 use Database\Factories\UserFactory;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Casts\Attribute;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Foundation\Auth\User as Authenticatable;
@@ -320,5 +321,18 @@ class User extends Authenticatable
             : SchoolClass::whereKey($class)->value('instructor_id');
 
         return $instructorId !== null && (int) $instructorId === (int) $this->id;
+    }
+
+    /**
+     * The classes canManageClass() allows, as a query: every class for an admin, an
+     * instructor's own, none for a student.
+     *
+     * @return Builder<SchoolClass>
+     */
+    public function manageableClasses(): Builder
+    {
+        return SchoolClass::query()
+            ->when($this->role !== 'admin', fn (Builder $q) => $q->where('instructor_id', $this->id))
+            ->when(! in_array($this->role, ['admin', 'instructor'], true), fn (Builder $q) => $q->whereRaw('1 = 0'));
     }
 }

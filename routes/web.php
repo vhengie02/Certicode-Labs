@@ -14,6 +14,7 @@ use App\Http\Controllers\CameraCheckPictureController;
 use App\Http\Controllers\CertificateController;
 use App\Http\Controllers\ClassController;
 use App\Http\Controllers\ClassReportController;
+use App\Http\Controllers\ClassToolController;
 use App\Http\Controllers\CronController;
 use App\Http\Controllers\DashboardController;
 use App\Http\Controllers\FaceEnrollmentController;
@@ -172,6 +173,11 @@ Route::middleware(['auth', 'legal.accepted', 'face.enrolled'])->group(function (
     // Certificates
     Route::post('/classes/{class_id}/claim-certificate', [CertificateController::class, 'claim'])->name('classes.claim-certificate');
     Route::get('/certificates/{id}', [CertificateController::class, 'show'])->name('certificates.show');
+
+    // Class tools in the instructor's menu: pick a class, then its monitoring, gradebook or reports
+    Route::get('/monitoring', ClassToolController::class)->defaults('tool', 'monitoring')->name('monitoring.index');
+    Route::get('/gradebook', ClassToolController::class)->defaults('tool', 'gradebook')->name('gradebook.index');
+    Route::get('/reports', ClassToolController::class)->defaults('tool', 'reports')->name('reports.index');
 
     // Classes & Module management (NetAcad inspired)
     Route::resource('classes', ClassController::class);

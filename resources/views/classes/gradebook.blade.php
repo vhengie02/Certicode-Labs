@@ -26,6 +26,10 @@
         @endif
     </x-page-header>
 
+    <div class="relative z-30 flex flex-wrap items-center gap-2 border-b border-[#2e2e2e] pb-3">
+        <x-class-picker page="classes.gradebook" :current="$class" />
+    </div>
+
     <div class="flex flex-wrap items-center gap-x-6 gap-y-2 text-sm text-[#888888]">
         <span>A lab is passed at <span class="text-[#ededed]">{{ $gradebook->labPassScore }}%</span>; the certificate needs <span class="text-[#ededed]">{{ $gradebook->threshold }}%</span> of labs passed and a submitted attempt on every lab.</span>
         <span class="inline-flex items-center gap-1.5"><span class="h-2.5 w-2.5 rounded-sm bg-sky-400/70" aria-hidden="true"></span>Regraded by an instructor</span>

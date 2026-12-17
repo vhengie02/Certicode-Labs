@@ -55,8 +55,7 @@ class ClassController extends Controller
             }
 
             // Instructors see their own classes; admins see every class
-            return SchoolClass::query()
-                ->when($user->role !== 'admin', fn ($q) => $q->where('instructor_id', $user->id))
+            return $user->manageableClasses()
                 ->with('instructor')
                 ->withCount(['students', 'modules'])
                 ->latest()

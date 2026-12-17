@@ -20,6 +20,10 @@
     <x-page-header :back="route('classes.show', $class->id)" :back-label="$class->name" title="Reports"
                    subtitle="Download this class's results as a PDF to print, file or share." />
 
+    <div class="relative z-30 flex flex-wrap items-center gap-2 border-b border-[#2e2e2e] pb-3">
+        <x-class-picker page="classes.report" :current="$class" />
+    </div>
+
     <form method="GET" action="{{ route('classes.report.download', $class->id) }}" class="ui-card max-w-2xl p-5 sm:p-6 space-y-6">
         <fieldset>
             <legend class="ui-label">Include</legend>

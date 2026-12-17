@@ -10,6 +10,8 @@
 - Resolved flags are deleted after 90 days (`ANOMALY_RETENTION_DAYS`), so a report can't count older ones. The PDF says so.
 - Only the class's instructor and admins can open or download a report. Each download is logged with the user, the class, the sections and the dates.
 - New dependency: `dompdf/dompdf` 3.1, which builds the PDF in PHP. No migration.
+- Instructors get Monitoring, Gradebook and Reports in the side menu. They open `/monitoring`, `/gradebook` and `/reports`, which ask which class, or go straight to it when the instructor has only one. Admins keep their own Reports page in the menu and don't get these three.
+- The class's monitoring, gradebook and reports pages have a Class dropdown that opens the same page for another class. It lists the instructor's own classes (every class for an admin), running classes before ended ones, and has a search box with more than six.
 
 ## 2026-12-15
 
