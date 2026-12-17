@@ -305,7 +305,7 @@
                 <h2 id="sessions-heading" class="text-sm font-semibold text-[#ededed]">Student sessions</h2>
                 <span class="text-xs text-[#888888]">{{ $sessions->count() }} total</span>
             </div>
-            <div class="overflow-x-auto">
+            <div class="relative overflow-x-auto">
                 <table class="min-w-full text-sm">
                     <thead>
                         <tr class="border-y border-[#232323] text-left text-xs text-[#888888]">
